@@ -6,7 +6,7 @@
  */
 import { read, write, type Bound } from '../index.js';
 import { fromDeletedSessions } from '../plans/deleted-session.js';
-import { statusEditSql } from '../plans/resolution.js';
+import { resolvedAtSql, statusEditSql } from '../plans/resolution.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { storedByThisRequest } from './event-write.js';
 import type { Stored } from './sessions.js';
@@ -29,8 +29,8 @@ type PlanRow = [project: string, plan: string, session: string, event: string, m
   createdAt: number, token: string, receivedAt: number, nonce: string, statusGiven: number];
 const upsert = write<PlanRow, { applied: number }>({ name: 'capture.planUpsert', sql:
   `INSERT INTO plans (project_id, plan_key, session_id, event_id, machine_id, title, content, blob_key, content_hash, status, origin_path, source,
-      prompt_id, updated_by, created_at, updated_at, token_id, received_at)
-    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, CAST(?14 AS INTEGER), CAST(?14 AS INTEGER), ?15, CAST(?16 AS INTEGER)
+      prompt_id, updated_by, created_at, updated_at, token_id, received_at, resolved_at)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, CAST(?14 AS INTEGER), CAST(?14 AS INTEGER), ?15, CAST(?16 AS INTEGER), ${resolvedAtSql('?10', 'CAST(?14 AS INTEGER)')}
       WHERE ${storedByThisRequest('?1', '?4', '?17')}
     ON CONFLICT(project_id,plan_key) DO UPDATE SET
       ${['event_id', 'updated_at', 'received_at', 'token_id'].map(column => follows(column, NEWER)).join(', ')},

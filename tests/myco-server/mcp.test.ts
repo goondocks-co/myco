@@ -289,6 +289,7 @@ describe('POST /mcp', () => {
     const { call, t1 } = await setup();
     for (const [name, op, wrong] of [
       ['myco_sessions', 'list', { since: 'last tuesday' }], ['myco_sessions', 'list', { since: '' }],
+      ['myco_sessions', 'list', { since: '2027-02-30T00:00:00Z' }], ['myco_sessions', 'list', { plan: 'missing', cursor: '' }],
       ...(['myco_sessions', 'myco_agent'] as const).flatMap((tool) => [{ limit: 0 }, { limit: 201 }, { cursor: '' }].map((args) => [tool, tool === 'myco_agent' ? 'runs' : 'list', args] as const)),
     ] as const) {
       const { result } = await call(t1.token, name, { op, ...wrong });

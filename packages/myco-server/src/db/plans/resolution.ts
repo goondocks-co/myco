@@ -19,9 +19,12 @@ export const DEFAULT_SEARCH_PLAN_SQL = defaultSearchPlan.values.map(value => `'$
 const LIVE = LIVE_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
 const PAST = PAST_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
 
+/** When a plan given `status` at `at` was resolved: then, for a past status; never, for a live one. */
+export const resolvedAtSql = (status: string, at: string): string => `CASE WHEN ${status} IN (${PAST}) THEN ${at} END`;
+
 /** What a person's or an agent's change of a plan's status leaves of its resolution: a past status is resolved at the edit, with nothing said about why; a live one is not. */
 export const statusEditSql = (status: string, at: string): readonly (readonly [column: string, value: string])[] =>
-  [['resolved_at', `CASE WHEN ${status} IN (${PAST}) THEN ${at} END`], ['resolution_note', 'NULL'], ['superseded_by', 'NULL'], ['outcome_refs', 'NULL']];
+  [['resolved_at', resolvedAtSql(status, at)], ['resolution_note', 'NULL'], ['superseded_by', 'NULL'], ['outcome_refs', 'NULL']];
 
 /** Whether the plan aliased `p` is past and carries the instant it was resolved. */
 export const planResolvedSql = (p: string): string => `${p}.status IN (${PAST}) AND ${p}.resolved_at IS NOT NULL`;

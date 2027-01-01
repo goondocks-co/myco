@@ -70,6 +70,13 @@ function summary(row: SessionRow, counts: { prompts: number; toolCalls: number; 
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
+/** An ISO timestamp in milliseconds; null for any other text, and for a day its month does not have, which a parser reads as a later one. */
+function timestampMs(text: string): number | null {
+  const day = /^\d{4}-\d{2}-\d{2}(?=T|$)/.exec(text)?.[0];
+  const ms = Date.parse(text), midnight = Date.parse(`${day}T00:00:00Z`);
+  return day === undefined || Number.isNaN(ms) || Number.isNaN(midnight) || new Date(midnight).toISOString().slice(0, 10) !== day ? null : ms;
+}
+
 type SessionReader = Pick<ToolReader, 'db' | 'key' | 'readable' | 'now' | 'grant' | 'content' | 'family'>;
 
 async function sessions(input: ToolInput, { db, key, readable, now, grant, content, family: familyOf }: SessionReader): Promise<unknown> {
@@ -115,6 +122,14 @@ async function sessions(input: ToolInput, { db, key, readable, now, grant, conte
     return { ...summary(row, { ...evidence.counts, turns: turnCount }), ...evidence, turnCount, ...(turns === undefined ? {} : { turns }), release: await getReleaseStatus(db, key, 'session', id) };
   }
 
+  const sinceMs = typeof input.since === 'string' ? timestampMs(input.since) : undefined;
+  if (sinceMs === null) return failure('since must be an ISO timestamp, such as 2027-01-31T09:00:00Z; nothing was read.');
+  const status = str(input.status);
+  const state = status === 'active' ? 'open' : status === 'completed' ? 'ended' : undefined;
+  if (status !== undefined && state === undefined) return failure('status must be active or completed');
+
+  const cursor = input.cursor as string | undefined;
+  if (cursor !== undefined && decodeCursor(cursor) === null) return failure('Invalid cursor; call myco_sessions with op list and no cursor to start again.');
   let sessionId: string | undefined;
   const plan = str(input.plan);
   if (plan !== undefined) {
@@ -122,15 +137,6 @@ async function sessions(input: ToolInput, { db, key, readable, now, grant, conte
     if (row === null) return { sessions: [], cursor: null };
     sessionId = row.sessionId;
   }
-  const since = str(input.since);
-  const sinceMs = since === undefined ? undefined : Date.parse(since);
-  if (input.since !== undefined && (sinceMs === undefined || Number.isNaN(sinceMs))) return failure('since must be an ISO timestamp, such as 2027-01-31T09:00:00Z; nothing was read.');
-  const status = str(input.status);
-  const state = status === 'active' ? 'open' : status === 'completed' ? 'ended' : undefined;
-  if (status !== undefined && state === undefined) return failure('status must be active or completed');
-
-  const cursor = input.cursor as string | undefined;
-  if (cursor !== undefined && decodeCursor(cursor) === null) return failure('Invalid cursor; call myco_sessions with op list and no cursor to start again.');
   const page = await listSessionSummaries(db, key, {
     readable,
     limit: typeof input.limit === 'number' ? input.limit : DEFAULT_LIMIT,
