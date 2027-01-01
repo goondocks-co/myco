@@ -11,7 +11,7 @@ Myco comes with no other tool's plugin. An administrator adds the ones you use:
 3. Paste the manifest or choose its file. Myco checks it as you go and names every fault.
 4. Choose **Add**.
 
-It counts for every project on the server, from the next call on. Sessions recorded before stay as they are. To change a plugin, open it there and choose **Edit**. If you remove one, later calls appear under their own names, and sessions so far keep their words.
+It counts for every project on the server, from the next call on. Sessions recorded before stay as they are until they are read again. To change a plugin, open it there and choose **Edit**; changed words show in earlier sessions too. If you remove one, later calls appear under their own names, and sessions so far keep their words.
 
 If you make a tool, keep its manifest in the tool's own repository, so the people who use it can add it.
 
@@ -49,7 +49,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | Field | What it says |
 |---|---|
 | `format` | `1`. |
-| `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. It can't be changed later. `key`, `failed` and `myco` are taken. |
+| `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. It can't be changed later. `all`, `failed`, `key`, `myco` and `you` are taken. |
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are the tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
@@ -93,7 +93,7 @@ When one session gives work to another through your tool, Myco can show each of 
 - Both `gave` and `took` are needed, with one to ten entries each. They name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
 - `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object.
 - `title` is optional and says where the work's name is. Its first line is shown.
-- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot. Your machines send Myco only the names your plugins declare. Each machine learns a new one when a session asks Myco for context, so its first session after you add the plugin is not linked this way.
+- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot. Your machines send Myco only the names your plugins declare. A machine learns a new one, for each project, when a session there gets context from Myco. So the first session after you add the plugin is not linked this way, and one of an agent that gets no context from Myco may not be either.
 
 **The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing. The name behind `/` has letters, digits, `.`, `_` and `-`, at most 128.
 

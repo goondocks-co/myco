@@ -76,6 +76,11 @@ const handedOver = async (asked: Asked): Promise<Needed> => {
     content: `# Walk\n\n<!-- myco-handoff:start -->\n## Handoff\n- **Source session:** ${gave}\n<!-- myco-handoff:end -->` });
   return { ...await begun(asked), planId: String(saved.id) };
 };
+/** A plugin nobody added yet, for the list as it is now. */
+const pluginToAdd = async (target: ParityTarget) => {
+  const id = `walk-${crypto.randomUUID().slice(0, 8)}`;
+  return { manifest: JSON.stringify({ format: 1, id, name: id, recognise: { servers: [id] } }), replaces: null, revision: (await owner(target, '/api/plugins')).body.revision as number };
+};
 /** The same for a person's machine; an access key and a run have no session of their own to name. */
 const cited = async (asked: Asked): Promise<Needed> => asked.persona.kinds.includes('member') ? begun(asked) : {};
 /** The session a run was assigned, which is the only one it may write from. */
@@ -268,6 +273,14 @@ const GIVEN: Record<string, Writing> = {
   }, ask: (_, { id }) => ({ body: { id } }) },
   'POST /api/server/update/look': { needs: asked => bindOperator(asked), ask: () => ({ body: {} }) },
   'POST /api/decisions/compare': { ask: () => ({ body: { provider: 'jev' } }) },
+  'PUT /api/plugins': { ask: async ({ target }) => ({ body: await pluginToAdd(target) }) },
+  'DELETE /api/plugins/{pluginId}': {
+    needs: async ({ target }) => {
+      const { body: { id } } = await owner(target, '/api/plugins', { method: 'PUT', body: JSON.stringify(await pluginToAdd(target)) });
+      return { pluginId: id, revision: String((await owner(target, '/api/plugins')).body.revision) };
+    },
+    ask: (_, { pluginId, revision }) => ({ path: { pluginId }, query: { revision } }),
+  },
   'PUT /api/decisions/{decisionId}/answer': {
     needs: async ({ target, project, now }) => {
       const decisionId = crypto.randomUUID();

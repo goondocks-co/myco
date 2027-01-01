@@ -20,8 +20,8 @@ export const handleSavePlugin = administerPlugins('savePlugin', ({ form, fields:
   : !isRevision(revision) ? malformed('revision is the whole number GET /api/plugins answered')
   : { manifest, replaces, revision }, saved);
 
-/** `DELETE /api/plugins/{id}?revision=`. */
+/** `DELETE /api/plugins/{pluginId}?revision=`. */
 export const handleRemovePlugin = administerPlugins('removePlugin', ({ params, searchParams }) => {
   const revision = Number(searchParams.get('revision') ?? Number.NaN);
-  return isRevision(revision) ? { id: params.id!, revision } : malformed('revision is the whole number GET /api/plugins answered');
+  return isRevision(revision) ? { id: params.pluginId!, revision } : malformed('revision is the whole number GET /api/plugins answered');
 }, saved);

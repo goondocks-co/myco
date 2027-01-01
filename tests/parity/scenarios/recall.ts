@@ -20,7 +20,7 @@ export const recall: ParityScenario = {
       return read.body.capabilities;
     };
 
-    interface Served { persisted?: boolean; context?: string; parts?: Array<{ kind: string; sporeIds?: string[] }>; skipped?: string[]; kind?: string; answerId?: string; machine?: unknown }
+    interface Served { persisted?: boolean; context?: string; parts?: Array<{ kind: string; sporeIds?: string[] }>; skipped?: string[]; kind?: string; answerId?: string; machine?: unknown; startedWith?: string[] }
     const ask = async (path: string, payload: Record<string, unknown>): Promise<Served> => {
       const res = await fetch(`${target.url}${path}`, { method: 'POST', headers: { ...target.memberHeaders(), 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       expect(res.status).toBe(200);
@@ -102,8 +102,8 @@ export const recall: ParityScenario = {
     expect([atStart.persisted, atStart.parts?.map((p) => p.kind), atStart.kind]).toEqual([true, ['project', 'instructions'], 'cortex']);
     // The Project line stands first: it is the value a write is refused without.
     expect([atStart.context?.startsWith('Project:: '), atStart.context?.includes(target.projectId), atStart.context?.endsWith(guidance)]).toEqual([true, true, true]);
-    // A machine another scenario claimed adds its own settings block; this checks only what recall serves.
-    const { machine: _machine, ...repeated } = await servedAtStart(startSession);
+    // A machine another scenario claimed adds its own settings block, and a plugin another added names what it starts sessions with; this checks only what recall serves.
+    const { machine: _machine, startedWith: _named, ...repeated } = await servedAtStart(startSession);
     expect(repeated).toEqual({ persisted: true, context: '', parts: [], skipped: ['repeat'], kind: 'cortex' });
     // The context list is a session read, so the session is captured here. The preview itself names no session.
     await post(startSession, 'session.start', { agent: 'claude-code', startedAt: stamp }, stamp);

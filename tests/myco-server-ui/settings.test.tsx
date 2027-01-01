@@ -632,6 +632,7 @@ describe('Decisions', () => {
 describe('Plugins', () => {
   it('adds a plugin once its manifest has no fault, edits it under its own name, and removes it only once confirmed', async () => {
     let list = pluginList(HYPHA);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { sent } = server(base({
       '/api/plugins': (init) => {
         if (init?.method !== 'PUT') return Response.json(list);
@@ -641,7 +642,7 @@ describe('Plugins', () => {
       },
       '/api/plugins/routr': () => { list = pluginList(HYPHA); return Response.json({ applied: true, id: 'routr' }); },
     }));
-    mount('/settings/plugins');
+    mount('/settings/plugins', client);
     await waitFor(() => found('[data-plugin="hypha"]'));
     fireEvent.click(screen.getByRole('button', { name: 'Add a plugin' }));
     const write = (manifest: unknown) => fireEvent.change(screen.getByLabelText('Manifest'), { target: { value: JSON.stringify(manifest) } });
@@ -655,6 +656,9 @@ describe('Plugins', () => {
     write({ ...ROUTR, id: 'router' });
     expect(faults()).toBe(1);
     write({ ...ROUTR, name: 'Router' });
+    // Somebody else changed the list since: the edit still names the one it was opened on, which the server then refuses.
+    list = { ...list, revision: 7 };
+    await act(async () => { await client.invalidateQueries(); });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const saved = within(await waitFor(() => { const named = found('[data-plugin="routr"]'); if (!named.textContent!.includes('Router')) throw new Error('not saved yet'); return named; }));
     fireEvent.click(saved.getByRole('button', { name: 'Remove' }));

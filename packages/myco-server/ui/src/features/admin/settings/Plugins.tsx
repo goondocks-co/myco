@@ -5,7 +5,7 @@ import { idStays, idTaken, readManifest, type ManifestRead } from '@goondocks/my
 import { MYCO, type SavedPlugin } from '@goondocks/myco-shared/activity/plugins';
 import { Button, Card, ChipGroup, EmptyState, ErrorState, ExternalLink, focusRing, NoteBar, ReadState, Textarea } from '../../../design';
 import { PLUGINS_KEY, PLUGINS_PATH, usePluginList } from '../../../hooks/use-plugins';
-import { deleteJson, putJson } from '../../../lib/api';
+import { ApiError, deleteJson, putJson } from '../../../lib/api';
 import { cn } from '../../../lib/cn';
 import { AdminSection, RowCard } from '../AdminFrame';
 import { useMemberNames } from '../members';
@@ -44,7 +44,24 @@ function Adds({ manifest: { recognise: { servers = [], commands = [] }, show, li
   );
 }
 
-interface Editing { text: string; replaces: PluginManifest | null }
+/** What the form was opened on. A plugin is saved over the list as it was then, so nobody else's change is lost. */
+interface Editing { text: string; replaces: PluginManifest | null; revision: number }
+
+/** Why the server kept the plugins as they were. */
+function Refused({ error }: { error: Error }) {
+  const { reason, problems } = (error instanceof ApiError ? error.body : null) as { reason?: string; problems?: string[] } | null ?? {};
+  if (reason === 'manifest') return <Faults problems={problems ?? []} />;
+  const words = reason === 'conflict' ? 'The plugins changed while this was open, so nothing was saved. Copy what you wrote, cancel, and open it again.'
+    : reason === 'too_many' ? 'This server has as many plugins as it can have. Remove one first.' : reason === 'not_found' ? 'This plugin was removed. Nothing was saved.' : null;
+  return words === null ? <ErrorState error={error} /> : <p role="alert" className="t-small text-bad">{words}</p>;
+}
+
+const Faults = ({ problems }: { problems: readonly string[] }) => (
+  <div className="flex flex-col gap-s2" data-plugin-faults="">
+    <p className="t-small font-medium text-bad">Myco can’t use this manifest yet</p>
+    <ul className="flex list-disc flex-col gap-s1 pl-s5 t-small text-ink">{problems.map((problem) => <li key={problem} className="break-words">{problem}</li>)}</ul>
+  </div>
+);
 
 /** The form a plugin is added or edited in: its manifest, and what Myco makes of it while it is written. */
 function PluginForm({ editing: { text: start, replaces }, live, save, onCancel }: {
@@ -69,20 +86,17 @@ function PluginForm({ editing: { text: start, replaces }, live, save, onCancel }
       </div>
       <div aria-live="polite" className="flex flex-col gap-s4">
         {read !== null && ('problems' in read ? (
-          <div className="flex flex-col gap-s2" data-plugin-faults="">
-            <p className="t-small font-medium text-bad">Myco can’t use this manifest yet</p>
-            <ul className="flex list-disc flex-col gap-s1 pl-s5 t-small text-ink">{read.problems.map((problem) => <li key={problem} className="break-words">{problem}</li>)}</ul>
-          </div>
+          <Faults problems={read.problems} />
         ) : (
           <>
             <p className="t-small font-medium text-ink">{read.plugin.name}: Myco can use this manifest</p>
             <Adds manifest={read.plugin} />
-            <p className="max-w-measure t-small text-muted">This counts for what agents do from now on. Sessions so far stay as they are.</p>
+            <p className="max-w-measure t-small text-muted">{replaces === null ? 'This counts for what agents do from now on. Sessions so far stay as they are.' : 'Changed words show in earlier sessions too. Everything else counts from now on.'}</p>
             <div><Button variant="primary" disabled={save.isPending} onClick={() => save.mutate(text)}>{replaces === null ? `Add ${read.plugin.name}` : 'Save'}</Button></div>
           </>
         ))}
       </div>
-      {save.error !== null && <ErrorState error={save.error} />}
+      {save.error !== null && <Refused error={save.error} />}
     </Card>
   );
 }
@@ -140,7 +154,7 @@ export function Plugins() {
   const held = (list.data?.plugins ?? []).filter(({ removedAt }) => removedAt === null);
   const settle = () => client.invalidateQueries({ queryKey: PLUGINS_KEY });
   const save = useMutation({
-    mutationFn: (manifest: string) => putJson<{ id: string }>(PLUGINS_PATH, { manifest, replaces: editing?.replaces?.id ?? null, revision }),
+    mutationFn: (manifest: string) => putJson<{ id: string }>(PLUGINS_PATH, { manifest, replaces: editing?.replaces?.id ?? null, revision: editing?.replaces == null ? revision : editing.revision }),
     onSuccess: ({ id }, manifest) => {
       const { name } = JSON.parse(manifest) as PluginManifest;
       setSaid(editing?.replaces == null ? `${name} is added. It counts from the next call on.` : `${name} is saved. It counts from the next call on.`);
@@ -157,15 +171,15 @@ export function Plugins() {
   const begin = (next: Editing | null) => { save.reset(); remove.reset(); setEditing(next); };
   return (
     <AdminSection id="plugins" title="Plugins" description="Plugins extend Myco with the other tools you use."
-      actions={editing === null && <Button variant="primary" onClick={() => begin({ text: '', replaces: null })}>Add a plugin</Button>}>
+      actions={editing === null && <Button variant="primary" onClick={() => begin({ text: '', replaces: null, revision })}>Add a plugin</Button>}>
       {editing !== null && <PluginForm key={editing.replaces?.id ?? ''} editing={editing} live={held.map(({ manifest }) => manifest)} save={save} onCancel={() => begin(null)} />}
-      {remove.error !== null && <ErrorState error={remove.error} />}
+      {remove.error !== null && <Refused error={remove.error} />}
       <ReadState data={list.data} pending={list.isPending} error={list.error} onRetry={() => void list.refetch()} label="this server’s plugins">
         {() => held.length === 0 ? editing === null && <EmptyState title="No plugins yet." /> : (
           <RowCard label="Plugins">
             {held.map((plugin) => (
               <PluginRow key={plugin.manifest.id} plugin={plugin} open={open === plugin.manifest.id} onOpen={() => setOpen(open === plugin.manifest.id ? null : plugin.manifest.id)}
-                onEdit={() => begin({ text: asText(plugin.manifest), replaces: plugin.manifest })} remove={remove} />
+                onEdit={() => begin({ text: asText(plugin.manifest), replaces: plugin.manifest, revision })} remove={remove} />
             ))}
           </RowCard>
         )}

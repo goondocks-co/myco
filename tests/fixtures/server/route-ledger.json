@@ -92,7 +92,7 @@
   "session:admin DELETE /api/agents/tests/{testId}",
   "session:admin DELETE /api/embedding/switch/{switchId}",
   "session:admin DELETE /api/github-app/accounts/{accountId}",
-  "session:admin DELETE /api/plugins/{id}",
+  "session:admin DELETE /api/plugins/{pluginId}",
   "session:admin DELETE /api/projects/{projectId}",
   "session:admin DELETE /api/projects/{projectId}/members/{memberId}",
   "session:admin DELETE /api/projects/{projectId}/repository",

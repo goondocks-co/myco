@@ -316,7 +316,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRevokeGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants/{grantId}/revoke', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants/(?<grantId>[A-Za-z0-9._-]{1,64})/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeGrant },
   { authorization: handlePlugins.declaration, method: 'GET', path: '/api/plugins', auth: 'session', authority: 'member', handler: handlePlugins },
   { authorization: handleSavePlugin.declaration, method: 'PUT', path: '/api/plugins', auth: 'session', authority: 'admin', handler: handleSavePlugin },
-  { authorization: handleRemovePlugin.declaration, method: 'DELETE', path: '/api/plugins/{id}', pattern: /^\/api\/plugins\/(?<id>[a-z][a-z0-9-]{0,39})$/, auth: 'session', authority: 'admin', handler: handleRemovePlugin },
+  { authorization: handleRemovePlugin.declaration, method: 'DELETE', path: '/api/plugins/{pluginId}', pattern: /^\/api\/plugins\/(?<pluginId>[a-z][a-z0-9-]{0,39})$/, auth: 'session', authority: 'admin', handler: handleRemovePlugin },
   { authorization: handleAgentsList.declaration, method: 'GET', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleAgentsList },
   { authorization: handleSaveAgents.declaration, method: 'PUT', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleSaveAgents },
   { authorization: handleStartAgentTest.declaration, method: 'POST', path: '/api/agents/tests', auth: 'session', authority: 'admin', handler: handleStartAgentTest },

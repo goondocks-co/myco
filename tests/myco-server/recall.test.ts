@@ -270,7 +270,7 @@ describe('POST /context/session', () => {
       [{ kind: 'subagent', preview: true }, 'cortex:unknown'],
     ] as const) {
       expect(await answer(e, token, body))
-        .toEqual({ persisted: true, context: projectLine('proj_1'), parts: [{ kind: 'project' }], skipped: ['capability'], kind });
+        .toEqual({ persisted: true, context: projectLine('proj_1'), parts: [{ kind: 'project' }], skipped: ['capability'], startedWith: [], kind });
     }
     expect(e.sqlite.query('SELECT kind FROM session_injections').all()).toHaveLength(3);
   });
