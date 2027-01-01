@@ -70,6 +70,8 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/sharing.ts',
   'packages/myco-shared/src/terminal-safe.ts',
   'packages/myco-shared/src/myco-activity.ts',
+  // How harnesses spell a call to a tool: pure functions that name no tool. Whose call it is, the Deployment says.
+  'packages/myco-shared/src/activity/calls.ts',
   'packages/myco-shared/src/search-types.ts',
   // The identity vocabulary and pure registry shared by the member and Deployment.
   'packages/myco-shared/src/prompt-identity.ts',
