@@ -98,8 +98,8 @@ export function scheduleFor(task: string, declared: TaskSchedule, overrides: Rec
 }
 
 /**
- * Named preconditions a schedule may name; a task naming one absent here is
- * refused by a gate, never skipped in silence.
+ * Named preconditions a schedule may name; a schedule naming one absent here is
+ * refused, never skipped in silence.
  *
  * A condition is asked with the store it is deciding over: a condition about a
  * Project's data has to read that data, and one that could not would be a

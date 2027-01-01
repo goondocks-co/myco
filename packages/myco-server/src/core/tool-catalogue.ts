@@ -2,12 +2,11 @@
  * The MCP tools this Deployment serves, by name.
  *
  * Every tool the ledger (`docs/architecture/myco-2.0.md` §7.3) keeps on the MCP
- * surface is named here, and `tests/myco-server/tool-catalogue.test.ts` holds the
- * two equal in both directions, failing by name when they drift.
+ * surface is named here. A name added here gets its row in the ledger by hand.
  *
  * Names only. Each name has one operation implementation shared by the CLI
  * mirror, the stdio bridge, HTTP MCP and the dashboard; the handler registry
- * that realises it gates itself against this list.
+ * that realises it is typed by this list.
  */
 export const SERVED_TOOLS = [
   'myco_search',
@@ -76,9 +75,7 @@ export const NO_OP = '*';
  * One spelling, here, for the definitions, the scope resolver and the
  * chokepoint's write check. `validate.ts` refuses an argument the schema does
  * not declare by name, so a site that spells the key by hand is refused rather
- * than admitted and ignored. The member side spells it once too
- * (`packages/myco/src/tools/pivot.ts`), and
- * `tests/myco-server/tool-parity.test.ts` holds the two equal.
+ * than admitted and ignored.
  */
 export const PROJECT_PIVOT = 'project';
 

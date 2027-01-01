@@ -84,24 +84,23 @@ export const sessionTurns: ParityScenario = {
       expect(detail.body.attachments.map((a) => [a.attachmentId, a.promptId, a.blobKey, a.mediaType])).toEqual([[UUID(3), p1, key, 'image/png']]);
       expect(detail.body.children.map((c) => [c.prompt.promptId, c.prompt.threadLabel, c.toolCallCount, c.responses.map((r) => r.text)])).toEqual([[p3, 'reviewer', 1, ['Used the other card.']]]);
 
-      const audit = await owner<{ context: { start: boolean; subagents: number }; metrics: { tools: { toolName: string; count: number }[]; durationMs: number | null; tokens: null }; answers: { id: string; outcome: string; skipped: string[] }[] }>(`${base}/turns/${p1}`);
+      const audit = await owner<{ context: { start: boolean; subagents: number }; metrics: { tools: { toolName: string; count: number }[]; durationMs: number | null }; answers: { id: string; outcome: string; skipped: string[] }[] }>(`${base}/turns/${p1}`);
 
       expect(audit.body.metrics.tools).toEqual([{ toolName: 'Bash', count: 1 }, { toolName: 'Read', count: 1 }]);
       expect(audit.body.metrics.durationMs).toBeGreaterThanOrEqual(0);
-      expect(audit.body.metrics.tokens).toBeNull();
       expect(audit.body.answers.map(a => a.id)).toEqual([answer.answerId]);
       expect(audit.body.answers[0]).toMatchObject({ outcome: 'empty', skipped: answer.skipped });
       const childAudit = await owner<{ answers: { id: string }[] }>(`${base}/turns/${p3}`);
       expect(childAudit.body.answers.map(a => a.id)).toEqual([childAnswer.answerId]);
       expect((await owner<{ answers: unknown[] }>(`${base}/turns/${p2}`)).body.answers).toEqual([]);
-      const sessionAudit = await owner<{ turnContexts: Record<string, { subagents: number }>; metrics: { tools: { toolName: string; count: number }[]; tokens: null } }>(base);
+      const sessionAudit = await owner<{ turnContexts: Record<string, { subagents: number }>; metrics: { tools: { toolName: string; count: number }[] } }>(base);
       // The start block is the session's, listed with the session's own context; a turn carries its sub-agent preambles.
       expect(sessionAudit.body.turnContexts[p1]).toBeUndefined();
       expect(sessionAudit.body.turnContexts[p3]).toEqual({ subagents: 1 });
       expect((await owner<{ turnContexts: Record<string, { subagents: number }> }>(base)).body.turnContexts).toEqual(sessionAudit.body.turnContexts);
       const sessionContext = await owner<{ rows: { kind: string }[] }>(`${base}/context-injections`);
       expect(sessionContext.body.rows.map((r) => r.kind)).toContain('cortex');
-      expect(sessionAudit.body.metrics).toMatchObject({ tools: [], tokens: null });
+      expect(sessionAudit.body.metrics).toMatchObject({ tools: [] });
       expect(sessionAudit.body).toMatchObject({ turns: 2, personTurns: 1, counts: { prompts: 3, promptEntries: 3, userPrompts: 2, toolCalls: 3, failedTools: 1 } });
 
       const calls = await owner<{ rows: { toolCallId: string; toolName: string; success: boolean; errorMessage: string | null; outputPreview: string | null }[] }>(`${base}/turns/${p1}/tool-calls`);

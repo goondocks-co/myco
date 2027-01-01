@@ -5,6 +5,7 @@ import { runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
  * with the session, a member by their name, and no id is ever shown.
  */
 import type { FilterDefinition, SelectOption } from '../../design';
+import { CAPTURED_AGENTS } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { agentName, count, memberName, MYCO_MEMBER_ID, sinceWords } from '../today/words';
 import type { SessionRun } from './wire';
@@ -78,15 +79,12 @@ export function startedWords(startedAt: number, periodStart: number, now: number
   return startedAt < periodStart ? sinceWords(startedAt, now) : clockWords(startedAt);
 }
 
-/** The agents Myco captures from, in the order the filter offers them. */
-const KNOWN_AGENTS = ['claude-code', 'codex', 'cursor', 'grok-build', 'opencode', 'pi', 'antigravity', 'copilot', 'windsurf'] as const;
-
 /**
  * The agent filter: every agent Myco captures from, plus any the listed rows or
  * the URL name that the list does not know, so a picked agent never vanishes.
  */
 export function agentFilter(seen: readonly (string | null)[], picked: string): FilterDefinition {
-  const ids = new Set<string>(KNOWN_AGENTS);
+  const ids = new Set(CAPTURED_AGENTS);
   for (const agent of [...seen, picked]) if (agent !== null && agent !== '' && agent !== 'all') ids.add(agent);
   const options: SelectOption[] = [...ids].map((id) => ({ value: id, label: agentName(id) }));
   return { key: 'agent', label: 'Agent', options: [{ value: 'all', label: 'Any agent', short: 'Agent' }, ...options] };

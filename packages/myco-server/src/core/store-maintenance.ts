@@ -38,10 +38,10 @@ export const isMaintenanceCheck = (value: string): value is MaintenanceCheck =>
   (MAINTENANCE_CHECKS as readonly string[]).includes(value);
 
 /** The job each check runs as. This registry of names is `jobs.ts`'s; the checks map onto it one to one. */
-export const MAINTENANCE_JOB: Readonly<Record<MaintenanceCheck, string>> = {
+export const MAINTENANCE_JOB = {
   optimize: 'database-optimize',
   integrity: 'database-integrity-check',
-};
+} as const satisfies Readonly<Record<MaintenanceCheck, string>>;
 
 /**
  * The owner's settings for each check and the interval bounds the dashboard offers.

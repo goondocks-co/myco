@@ -50,8 +50,8 @@ export type ProjectCapability = (typeof PROJECT_CAPABILITIES)[number];
 /**
  * The rule a leaf's value satisfies at write.
  *
- * Declarative data rather than a validator function: a gate reads it, and the
- * settings surface reports a stored value that breaks it as invalid, with its
+ * Declarative data rather than a validator function: the writer and the
+ * settings surface read it, which reports a stored value that breaks it as invalid, with its
  * remedy, rather than acting on it. A consumer reads a live leaf through
  * `settingTexts`, which hands it only a value that holds its rule.
  *
@@ -108,7 +108,7 @@ const LIMIT_SPEC: LeafSpec = { type: 'integer', min: 1, max: 10_000, nullable: t
  * Held here rather than derived from the member's schema: the member package is
  * not a dependency of the server, and a leaf reaching the Deployment tier is a
  * decision the ledger records rather than something the shape of a config file
- * implies. A meta gate holds this list against the ledger so the two cannot drift.
+ * implies. A leaf added here gets its row in the ledger by hand.
  */
 export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   [BUDGET_LEAF]: { type: 'number', min: BUDGET_MINIMUM_USD, default: BUDGET_DEFAULT_USD },

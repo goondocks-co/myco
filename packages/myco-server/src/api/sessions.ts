@@ -141,7 +141,7 @@ export const handleSession = projectRead(dashboardPolicies.processed, sessionPar
     ...evidence,
     turnContexts: await sessionTurnContexts(db, scope, sessionId),
     setAside: await setAside(sessionId),
-    metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(db, scope, sessionId) },
+    metrics: { tools: evidence.toolsByName, durationMs: await sessionDurationMs(db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), ...await sessionWaits(sessionId),
     release: await getReleaseStatus(db, scope, 'session', sessionId), outcome: await sessionOutcome(db, scope, sessionId), deletion: await sessionDeletion(sessionId), projectId: scope.projectId,
   };

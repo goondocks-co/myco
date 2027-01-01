@@ -97,7 +97,6 @@ function Facts({ answer, projectId, projectName, now, live }: { answer: SessionR
       <FactRow term={session.endedAt === null ? 'Time observed' : 'Wall time'}>{answer.metrics?.durationMs === null ? 'Not recorded' : formatElapsed(answer.metrics?.durationMs ?? Math.max(0, (session.endedAt ?? session.lastReceivedAt) - (session.startedAt ?? session.firstReceivedAt)))}</FactRow>
       <FactRow term="Tools">{answer.visibility.toolCalls === 'recorded' && (answer.metrics?.tools.length ?? 0) > 0 ? <ToolUsageLine tools={answer.metrics!.tools} /> : countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent))}</FactRow>
       <FactRow term="Files">{fileEditWords(answer.fileEdits, agentName(session.agent))}</FactRow>
-      {answer.metrics?.tokens != null && <FactRow term="Tokens">{answer.metrics.tokens.toLocaleString()}, its sub-agents included</FactRow>}
       <FactRow term="Size">{[count(answer.turns, 'turn'), count(answer.promptEntries, 'prompt entry', 'prompt entries'), countEvidence(answer, 'toolCalls', 'tool call', undefined, agentName(session.agent)), count(counts.responses, 'reply', 'replies')].join(' · ')}</FactRow>
       {release != null && <FactRow term="Release">{releaseStateLabel(release.state)}{release.ref !== null && release.state !== 'not_on_release_line' ? ` · ${shortRef(release.ref)}` : ''}</FactRow>}
       <FamilyFacts projectId={projectId} sessionId={session.sessionId} />
@@ -105,7 +104,7 @@ function Facts({ answer, projectId, projectName, now, live }: { answer: SessionR
   );
 }
 
-/** What only someone checking how the session was recorded needs: calls made inside other calls, and tokens its agent didn't report. */
+/** What only someone checking how the session was recorded needs: the calls made inside other calls. */
 function TechnicalDetails({ answer }: { answer: SessionResponse }) {
   const scripts = answer.scriptCalls ?? 0;
   return (
@@ -115,7 +114,6 @@ function TechnicalDetails({ answer }: { answer: SessionResponse }) {
           ? 'This agent doesn’t record them'
           : `${count(answer.nestedToolCalls, 'tool call')} ran inside another call, such as one that started a sub-agent`}</FactRow>
         {scripts > 0 && <FactRow term="Script calls">{count(scripts, 'script call')} ran tool calls in this session</FactRow>}
-        {answer.metrics?.tokens == null && <FactRow term="Tokens">This agent didn’t report how many it used</FactRow>}
       </FactsPanel>
     </Disclosure>
   );

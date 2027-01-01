@@ -9,7 +9,7 @@
  * running on one engine can see it.
  *
  * Every encoder in this server routes through here so the shape exists in one
- * place, and a gate refuses an unbounded spread anywhere under `src`.
+ * place. No check finds an unbounded spread written elsewhere.
  */
 
 /** Bytes per `String.fromCharCode` call. Well under either runtime's argument limit. */

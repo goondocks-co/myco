@@ -19,9 +19,8 @@
  *
  * The worker tasks are run outcomes: one prompt each, built by the
  * Deployment, with declared expected evidence
- * (`core/run-postconditions.ts`). `OUTCOME_TASKS` names them, and
- * `tests/myco-server/task-catalogue.test.ts` holds the close rules, the input
- * builders and this list to one another.
+ * (`core/run-postconditions.ts`). `OUTCOME_TASKS` names them; a task added to
+ * it needs a close rule and an input builder too.
  */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';

@@ -237,8 +237,7 @@ export async function listInvitations(db: RelationalStore, nowMs: number, opts: 
  *
  * Every credential carries a foreign key to `members`, so this is what has to have run
  * before one can be issued. It lives here rather than at each caller so the member row
- * and the credential row are written by the same module — a facade that opens its own
- * INSERT is the shape the read-layer gate refuses.
+ * and the credential row are written by the same module.
  */
 export async function ensureMember(db: RelationalStore, id: string, nowMs: number, role: MemberRole, label = id): Promise<void> {
   await rows(db, memberIdentityInsert.bind(id, label, nowMs, role));

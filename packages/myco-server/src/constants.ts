@@ -148,7 +148,7 @@ export const INSTRUCTIONS_TEMPLATE_MAX_BYTES = 4096;
  * The lease a worker holds on a run it claimed, the cadence that renews it, and
  * how long a worker waits before asking for work again.
  *
- * The relation is what the gate holds, not the values: a lease survives two
+ * Keep the relation when a value changes: a lease survives two
  * missed renewals and lapses on the third, and expires strictly before the
  * shortest task budget plus its overrun margin, so a run's own budget and its
  * worker's liveness never answer the same question.
