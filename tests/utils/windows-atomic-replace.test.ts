@@ -18,6 +18,11 @@ import { moveFileReplaceWriteThroughWith, type WindowsMoveFileApi } from '@myco/
 
 describe('Windows atomic replacement contract', () => {
 
+  test('names a file something else holds open as busy, so the writer tries again', () => {
+    const heldOpen: WindowsMoveFileApi = { moveFileEx: () => 0, getLastError: () => 32 };
+    expect(() => moveFileReplaceWriteThroughWith(heldOpen, 'C:\\tmp', 'C:\\target')).toThrow(expect.objectContaining({ code: 'EBUSY' }));
+  });
+
   test('rejects embedded NULs before calling the native API', () => {
     let called = false;
     const api: WindowsMoveFileApi = {

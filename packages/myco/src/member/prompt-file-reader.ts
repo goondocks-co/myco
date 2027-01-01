@@ -1,8 +1,8 @@
 import { memberMask } from './capture-mask.js';
 import { holdsSecret } from '@goondocks/myco-shared/secret-shapes';
 import { constants, readFileSync, promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { resolveHomeDir } from '../paths/home.js';
 import { PROMPT_PROSE_EXTENSION } from '@goondocks/myco-shared/prompt-file-references';
 import { promptFileRootRefusal } from '@goondocks/myco-shared/member-protocol';
 import { isSafeProjectRoot } from '@myco/project-root.js';
@@ -34,7 +34,7 @@ function fileRoot(file: string, input: PromptFileInput, env: NodeJS.ProcessEnv):
   if (!PROMPT_PROSE_EXTENSION.test(file) || file.split(path.sep).some(privatePart) || BINARY_EXTENSION.test(file)) return undefined;
   const project = projectOf(input, env);
   if (inside(project, file)) return { root: project };
-  const home = path.resolve(env.HOME ?? env.USERPROFILE ?? os.homedir());
+  const home = path.resolve(resolveHomeDir(env));
   const temporary = temporaryFolders(env).map(root => path.resolve(root)).find(root => !broadRoot(root, home) && inside(root, file));
   if (temporary !== undefined) return { root: temporary };
   for (const named of input.roots ?? []) {
@@ -48,7 +48,7 @@ function fileRoot(file: string, input: PromptFileInput, env: NodeJS.ProcessEnv):
 /** One bounded opening read; a root that is physically home or above it, and physical aliases below the admitted root, carry no permission. */
 async function opening(file: string, policy: FileRoot, env: NodeJS.ProcessEnv, mask: ReturnType<typeof memberMask>, active: () => boolean): Promise<string | undefined> {
   const { root, home } = policy;
-  const [physicalRoot, physicalHome] = await Promise.all([fs.realpath(root), fs.realpath(path.resolve(env.HOME ?? env.USERPROFILE ?? os.homedir()))]);
+  const [physicalRoot, physicalHome] = await Promise.all([fs.realpath(root), fs.realpath(path.resolve(resolveHomeDir(env)))]);
   if (broadRoot(physicalRoot, physicalHome)) return undefined;
   if (home !== undefined && !samePath(physicalRoot, path.resolve(physicalHome, path.relative(home, root)))) return undefined;
   if (!active()) return undefined;
@@ -75,7 +75,7 @@ export async function readPromptFiles(input: PromptFileRead, publish: (addition:
   if (input.references.length === 0) return;
   const room = Math.min(PROMPT_FILE_CONTEXT_CHARS, PROMPT_ASK_MAX_CHARS - input.text.length);
   const env = input.env ?? process.env;
-  const home = path.resolve(env.HOME ?? env.USERPROFILE ?? os.homedir());
+  const home = path.resolve(resolveHomeDir(env));
   const project = projectOf(input, env);
   if (broadRoot(project, home)) return;
   if (input.projectRoot === undefined && !env.MYCO_PROJECT_ROOT && !isSafeProjectRoot(input.cwd, undeclared(env))) return;
@@ -89,7 +89,7 @@ export async function readPromptFiles(input: PromptFileRead, publish: (addition:
   const seen = new Set<string>();
   for (const named of input.references) {
     if (!active() || appended >= room) break;
-    const file = path.resolve(input.cwd, named.startsWith('~/') ? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), named.slice(2)) : named);
+    const file = path.resolve(input.cwd, named.startsWith('~/') ? path.join(resolveHomeDir(env), named.slice(2)) : named);
     if (seen.has(file)) continue;
     seen.add(file);
     try {

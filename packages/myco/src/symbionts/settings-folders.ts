@@ -9,9 +9,8 @@
  * a check is reported with the reason, never written to.
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { expandHome } from '@myco/paths/home.js';
+import { expandHome, resolveHomeDir } from '@myco/paths/home.js';
 import { readProvisionRecord } from '../member/provision-record.js';
 import { exclusiveSettingsFolders, exclusiveTranscriptDiscovery, canonicalFolder, pathInSettingsFolder, settingsVariableFolder, type SettingsFolder } from '../member/settings-folder-paths.js';
 import type { SymbiontManifest, TranscriptDiscovery } from './manifest-schema.js';
@@ -33,7 +32,7 @@ export interface RejectedSettingsFolder { folder: string; reason: string }
 
 interface HomeScan { found: string[]; rejected: RejectedSettingsFolder[] }
 
-const homeOf = (env: NodeJS.ProcessEnv, homeDir?: string): string => homeDir ?? (env.HOME && env.HOME.length > 0 ? env.HOME : os.homedir());
+const homeOf = (env: NodeJS.ProcessEnv, homeDir?: string): string => homeDir ?? resolveHomeDir(env);
 
 function realDirectory(folder: string): string | null {
   try {

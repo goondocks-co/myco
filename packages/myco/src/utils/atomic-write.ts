@@ -3,6 +3,7 @@ import { constants as fsConstants } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { moveFileReplaceWriteThrough } from '@myco/utils/windows-atomic-replace.js';
+import { pastBusy, RENAME_RETRIES } from './past-busy.js';
 import { syncDirectoryForDurability } from './sync-directory.js';
 export { syncDirectoryForDurability } from './sync-directory.js';
 
@@ -56,9 +57,9 @@ export function atomicWriteFileSync(
   atomicWriteFileSyncWithPublisher(filePath, contents, encodingOrOptions, publishFileSync);
 }
 
-/** Put a written file in place of another. Windows flushes the new name here; elsewhere the caller flushes the directory. */
+/** Put a written file in place of another. Windows flushes the new name here, after waiting out a reader that has the old file open; elsewhere the caller flushes the directory. */
 export function publishFileSync(temporaryPath: string, targetPath: string): void {
-  if (process.platform === 'win32') moveFileReplaceWriteThrough(temporaryPath, targetPath);
+  if (process.platform === 'win32') pastBusy(() => moveFileReplaceWriteThrough(temporaryPath, targetPath), RENAME_RETRIES);
   else fs.renameSync(temporaryPath, targetPath);
 }
 

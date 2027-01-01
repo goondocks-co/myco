@@ -261,19 +261,6 @@ function durableFile(file: string, text: string): void {
   syncDirectory(path.dirname(file));
 }
 
-/** Replaces a file in one step: a crash leaves the previous contents or the replacement in full, never a partial file. */
-function durableReplace(file: string, text: string): void {
-  const staged = `${file}.staging`;
-  fs.rmSync(staged, { force: true });
-  const fd = fs.openSync(staged, 'wx', OWNER_FILE_MODE);
-  try {
-    fs.writeSync(fd, text);
-    fs.fsyncSync(fd);
-  } finally { fs.closeSync(fd); }
-  fs.renameSync(staged, file);
-  syncDirectory(path.dirname(file));
-}
-
 function readHoldFile<T>(root: string, name: string, schema: { parse(value: unknown): T }): T | null {
   const file = path.join(root, name);
   if (!fs.existsSync(file)) return null;
@@ -481,7 +468,7 @@ function answeredSource(reading: RecoveryHoldReading): RecoveryHoldSource {
 /** Binds this destination to the identity the source answered with, once, before anything is captured under it. */
 function bindHold(root: string, token: string, reading: RecoveryHoldReading): RecoveryHoldBound {
   const bound: RecoveryHoldBound = { token, source: answeredSource(reading), boundAt: new Date().toISOString() };
-  durableReplace(path.join(root, HOLD_BOUND_FILE), `${JSON.stringify(bound, null, 2)}\n`);
+  atomicWriteFileSync(path.join(root, HOLD_BOUND_FILE), `${JSON.stringify(bound, null, 2)}\n`, { mode: OWNER_FILE_MODE, durable: true });
   return bound;
 }
 
