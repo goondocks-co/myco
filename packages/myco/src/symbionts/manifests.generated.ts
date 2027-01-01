@@ -43,6 +43,16 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
       "workspaceFromStdin": "workspacePaths"
     },
     "capture": {
+      "commandTools": [
+        {
+          "tool": "run_command",
+          "field": "CommandLine"
+        },
+        {
+          "tool": "run_shell_command",
+          "field": "command"
+        }
+      ],
       "planDirs": [
         ".agents/plugins/myco/plans/"
       ],
@@ -236,6 +246,12 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     "projectDirEnvVar": "CLAUDE_PROJECT_DIR",
     "resumeCommand": "claude --resume {sessionId}",
     "capture": {
+      "commandTools": [
+        {
+          "tool": "Bash",
+          "field": "command"
+        }
+      ],
       "planDirs": [
         "~/.claude/plans/",
         ".claude/plans/"
@@ -661,6 +677,16 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     },
     "resumeCommand": "cline --id {sessionId}",
     "capture": {
+      "commandTools": [
+        {
+          "tool": "run_commands",
+          "field": "command"
+        },
+        {
+          "tool": "run_commands",
+          "field": "cmd"
+        }
+      ],
       "planDirs": [],
       "planTags": [],
       "rules": [
@@ -903,6 +929,20 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     },
     "resumeCommand": "codex resume {sessionId}",
     "capture": {
+      "commandTools": [
+        {
+          "tool": "exec_command",
+          "field": "command"
+        },
+        {
+          "tool": "exec_command",
+          "field": "cmd"
+        },
+        {
+          "tool": "shell",
+          "field": "command"
+        }
+      ],
       "planDirs": [],
       "planTags": [
         "proposed_plan"
@@ -1343,6 +1383,20 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
       ]
     },
     "capture": {
+      "commandTools": [
+        {
+          "tool": "run_in_terminal",
+          "field": "command"
+        },
+        {
+          "tool": "bash",
+          "field": "command"
+        },
+        {
+          "tool": "powershell",
+          "field": "command"
+        }
+      ],
       "planDirs": [],
       "planTags": [],
       "rules": [],
@@ -1732,6 +1786,12 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     },
     "projectDirEnvVar": "CURSOR_PROJECT_DIR",
     "capture": {
+      "commandTools": [
+        {
+          "tool": "Shell",
+          "field": "command"
+        }
+      ],
       "planDirs": [
         "~/.cursor/plans/",
         ".cursor/plans/"
@@ -2128,6 +2188,12 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
     },
     "resumeCommand": "opencode --session {sessionId}",
     "capture": {
+      "commandTools": [
+        {
+          "tool": "bash",
+          "field": "command"
+        }
+      ],
       "planDirs": [
         ".opencode/plans/"
       ],
@@ -2324,6 +2390,12 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
       ]
     },
     "capture": {
+      "commandTools": [
+        {
+          "tool": "bash",
+          "field": "command"
+        }
+      ],
       "planDirs": [
         ".pi/plans/"
       ],

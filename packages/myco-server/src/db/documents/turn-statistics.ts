@@ -46,6 +46,8 @@ const settleRollups = write<Keyed>({ name: 'turnStatistics.settleRollups', sql: 
          SELECT 'other',json_extract(p.tool_state,'$.total')-COALESCE((SELECT SUM(n) FROM (${top('tool', 'n')})),0)
          WHERE json_extract(p.tool_state,'$.total')>COALESCE((SELECT SUM(n) FROM (${top('tool', 'n')})),0)))),
       'myco',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (${top('myco', 'name,n,failed')}))),
+      'actions',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (SELECT name,n,failed FROM session_turn_entries e
+        WHERE ${MATCH} AND e.kind='action' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS}))),
       'firstError',(SELECT text FROM session_turn_entries e INDEXED BY idx_session_turn_entries_error
         WHERE ${MATCH} AND e.kind='error' ORDER BY e.at,e.name LIMIT 1),
       'filesEdited',(SELECT files FROM session_turn_totals t WHERE t.project_id=p.project_id AND t.session_id=p.session_id AND t.generation=p.generation AND t.owner=p.prompt_id),
@@ -62,12 +64,16 @@ export function turnStatisticsStatements(key: DocumentKey, changes: readonly Sta
   const entries: Entry[] = [];
   const removed: { owner: string; id: string }[] = [];
   for (const { id: owner, state } of changes) {
-    if (owner === SESSION_OWNER && state.scripts !== 0)
-      entries.push({ owner, kind: 'script', name: '', n: state.scripts, failed: 0, at: 0, text: null });
+    if (owner === SESSION_OWNER) {
+      if (state.scripts !== 0) entries.push({ owner, kind: 'script', name: '', n: state.scripts, failed: 0, at: 0, text: null });
+      for (const [name, n] of Object.entries(state.used)) entries.push({ owner, kind: 'used', name, n, failed: 0, at: 0, text: null });
+    }
     for (const [kind, values] of [['tool', state.tools], ['file', state.files], ['named', state.named]] as const) {
       for (const [name, n] of values) entries.push({ owner, kind, name, n, failed: 0, at: 0, text: null });
     }
-    for (const [name, n, failed] of state.myco) entries.push({ owner, kind: 'myco', name, n, failed, at: 0, text: null });
+    for (const [kind, values] of [['myco', state.myco], ['action', state.actions]] as const) {
+      for (const [name, n, failed] of values) entries.push({ owner, kind, name, n, failed, at: 0, text: null });
+    }
     for (const [name, at, text] of state.errors) entries.push({ owner, kind: 'error', name, n: 1, failed: 0, at, text });
     for (const [name, call] of Object.entries(state.calls)) entries.push({ owner, kind: 'call', name, n: 1, failed: 0, at: 0, text: JSON.stringify({ ...call, files: undefined, edited: call.files.map(path => call.named.indexOf(path)) }) });
     for (const id of new Set(state.removedErrors)) removed.push({ owner, id });

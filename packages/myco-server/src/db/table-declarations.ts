@@ -71,7 +71,7 @@ export const SESSION_DELETION_ORDER: readonly string[] = [
   'run_reads', 'run_served_material', 'learning_sessions', 'session_title_work',
   'release_work_due', 'release_propagation_due', 'knowledge_git_provenance', 'transcript_reread_jobs', 'session_pack_parts', 'session_packs',
   'session_temperature', 'session_pack_rechecks', 'session_pack_failures', 'session_documents',
-  'session_prompts', 'session_chunks', 'retired_objects', 'session_pages',
+  'session_prompts', 'session_tool_turns', 'session_chunks', 'retired_objects', 'session_pages',
   'session_sealed_records', 'transcript_publication', 'publish_queue', 'session_paths',
   'session_edit_paths', 'session_turn_entries', 'session_turn_totals', 'session_path_build',
   'myco_tool_calls', 'document_owners', 'document_continuations', 'document_plan_keys',

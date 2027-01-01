@@ -104,7 +104,7 @@ function toolLabel(name: string): string {
 
 /** The counts by tool, leaving out the calls the chips show. */
 const countsLine = (rollup: ToolRollup) => rollup.tools
-  .filter((tool) => recognise(tool.name, null) === null)
+  .filter((tool) => recognise(tool.name, null)?.tool !== 'myco')
   .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');
 
 const mycoChip = 'rounded-control border border-primary/45 bg-primary-bg px-s2 py-px t-mono text-primary';

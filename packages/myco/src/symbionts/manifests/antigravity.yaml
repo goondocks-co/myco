@@ -20,6 +20,9 @@ hookFields:
 hookInput:
   workspaceFromStdin: workspacePaths
 capture:
+  commandTools:
+    - { tool: run_command, field: CommandLine }
+    - { tool: run_shell_command, field: command }
   transcriptEvidence:
     # Tool calls reach Myco through this agent's hooks, never its transcript.
     toolCalls: observed

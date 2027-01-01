@@ -18,6 +18,7 @@ export function sessionEvidence(agent: string | null, counts: Awaited<ReturnType
   const visibility = { ...declared, toolCalls: seen('toolCalls'), failedTools: seen('failedTools'), mycoCalls: seen('mycoCalls') };
   const visible = (kind: 'toolCalls' | 'failedTools' | 'mycoCalls') => visibility[kind] === 'not_visible' ? 0 : counts?.[kind] ?? 0;
   const toolCalls = visible('toolCalls');
+  const toolsUsed = visibility.toolCalls === 'not_visible' ? {} : counts?.toolsUsed ?? {};
   const toolsByName = visibility.toolCalls === 'recorded' ? counts?.toolsByName ?? [] : [];
   const otherCalls = toolCalls - toolsByName.reduce((total, tool) => total + tool.count, 0);
   const toolEvidenceReady = counts?.toolEvidenceReady === true;
@@ -31,7 +32,7 @@ export function sessionEvidence(agent: string | null, counts: Awaited<ReturnType
     fileEdits, filesEdited: observedFilesEdited, observedFilesEdited,
     turns: counts?.turns ?? 0, personTurns: counts?.userTurns ?? 0, promptEntries: counts?.prompts ?? 0,
     nestedToolCalls: counts?.nestedToolCalls ?? 0,
-    counts: { userPrompts: counts?.userPrompts ?? 0, mycoCalls: visible('mycoCalls'), prompts: counts?.prompts ?? 0,
+    counts: { userPrompts: counts?.userPrompts ?? 0, mycoCalls: visible('mycoCalls'), toolsUsed, prompts: counts?.prompts ?? 0,
       promptEntries: counts?.prompts ?? 0, toolCalls, failedTools: visible('failedTools'),
       responses: counts?.replies ?? 0, plans: counts?.plans ?? 0, attachments: counts?.attachments ?? 0 } };
 }

@@ -28,6 +28,8 @@ hookFields:
     - '/agent-transcripts/([^/]+)/\1\.jsonl$'
     - '(?:^|/)([^/.]+)\.txt$'
 capture:
+  commandTools:
+    - { tool: Shell, field: command }
   transcriptEvidence:
     # Tool calls reach Myco through this agent's hooks, never its transcript.
     toolCalls: observed

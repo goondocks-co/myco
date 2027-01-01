@@ -183,6 +183,8 @@ const CaptureManifestSchema = z.object({
   transcriptEvidence: TranscriptEvidenceSchema.optional(),
   scriptTools: z.array(z.string().min(1)).optional(),
   completedTools: z.array(CompletedToolSchema).optional(),
+  /** The tools that run a command line, and the argument that holds it. */
+  commandTools: z.array(z.object({ tool: z.string().min(1), field: z.string().min(1) }).strict()).optional(),
   planDirs: z.array(z.string()).default([]),
   planTags: z.array(z.string()).default([]),
   rules: z.array(CaptureRuleSchema).default([]),

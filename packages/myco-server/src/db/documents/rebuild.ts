@@ -4,7 +4,7 @@ import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import type { CatchupFamily } from '../projections/family.js';
 
 const GENERATION_TABLES = ['session_chunks','session_pages','session_sealed_records','session_prompts','session_paths',
-  'session_edit_paths','session_turn_entries','session_turn_totals','session_path_build','myco_tool_calls',
+  'session_edit_paths','session_turn_entries','session_turn_totals','session_tool_turns','session_path_build','myco_tool_calls',
   'document_owners','document_continuations','document_plan_keys','document_metadata_ready','document_metadata_progress'] as const;
 /** The earliest byte a transcript still holds, hot or archived: where a reread starts. */
 export const retainedStart = (t:string) => `COALESCE((SELECT MIN(base_offset) FROM (

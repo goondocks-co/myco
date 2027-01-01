@@ -213,6 +213,12 @@ export const DOCUMENTS_TABLES = [
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'generation', 'owner', 'k', 'record_id'] }] },
   },
   {
+    table: 'session_tool_turns', owner: 'db/documents', key: ['project_id', 'session_id', 'generation', 'tool', 'created_at', 'ord', 'prompt_id'],
+    nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
+    derivation: { inputs: ['session_prompts'], by: { kind: 'trigger' } },
+    sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'generation', 'tool', 'created_at', 'ord', 'prompt_id'] }] },
+  },
+  {
     table: 'session_turn_entries', owner: 'db/documents', key: ['project_id', 'session_id', 'generation', 'owner', 'kind', 'name'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['session_chunks', 'session_pages'], by: { kind: 'conversion' } },

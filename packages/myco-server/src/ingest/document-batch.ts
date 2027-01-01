@@ -33,8 +33,8 @@ import { SESSION_OWNER } from '../db/document-tables.js';
 import { readPageChunk, type ChunkRow } from '../content/document-reader.js';
 import { DocumentWriter, type DocumentLayout, type SealedRecord, type WriterMark } from '../content/document-writer.js';
 import { ensureSessionLifecycle, presentedDatesAfterPublication, settlePublishedTurn } from '../db/documents/lifecycle.js';
-import { actionAdded, recordMycoFields, toolContribution } from '../content/activity.js';
-import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToolState, scriptSessionStatistics, toolFiles, type ToolState } from '../content/tool-rollup.js';
+import { actionAdded, callActivity, recordMycoFields, toolContribution } from '../content/activity.js';
+import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToolState, sessionStatistics, toolFiles, type ToolState } from '../content/tool-rollup.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
 import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
@@ -416,6 +416,8 @@ export class DocumentBatch {
         const myco = recordMycoFields(record);
         record.myco_tool = myco.tool;
         record.myco_op = myco.op;
+        const did = callActivity(record, harness);
+        if (did !== null) record.activity = did;
       }
       let owner = this.ownerOf(record);
       const activityEntry = { owner, id: record.id, activity };
@@ -664,9 +666,9 @@ export class DocumentBatch {
     if (placed.length > 0) statements.push(placePromptsWrite(key, JSON.stringify(placed)));
     for (const page of jsonPages(settled)) statements.push(...this.cardStatements(page, chunkState === 'building', now));
     for (const page of jsonPages(settled)) statements.push(settleTurnsWrite(key, JSON.stringify(page)));
-    const sessionTools = scriptSessionStatistics(this.toolChanges);
-    const sessionStatistics = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
-    statements.push(...turnStatisticsStatements(key, [...statistics, ...sessionStatistics], statistics.map(change => change.id)));
+    const sessionTools = sessionStatistics(this.toolChanges);
+    const ofSession = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
+    statements.push(...turnStatisticsStatements(key, [...statistics, ...ofSession], statistics.map(change => change.id)));
     statements.push(...turnMycoActivityStatements(key, this.mycoActivity));
     const session = chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)
       ? sessionRowStatements(p, s, this.doc, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now)

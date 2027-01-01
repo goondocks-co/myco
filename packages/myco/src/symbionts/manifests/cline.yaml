@@ -22,6 +22,9 @@ hookFields:
   toolInput: tool_input
   toolOutput: tool_output
 capture:
+  commandTools:
+    - { tool: run_commands, field: command }
+    - { tool: run_commands, field: cmd }
   transcriptEvidence:
     toolCalls: recorded
     failedTools: recorded

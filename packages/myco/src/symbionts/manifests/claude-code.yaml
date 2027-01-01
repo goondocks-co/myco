@@ -23,6 +23,8 @@ hookFields:
   transcriptPath: transcript_path
   lastResponse: last_assistant_message
 capture:
+  commandTools:
+    - { tool: Bash, field: command }
   transcriptEvidence:
     toolCalls: recorded
     failedTools: recorded

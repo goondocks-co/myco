@@ -18,6 +18,7 @@ const callFields = [
   'created_at',
   'myco_tool',
   'myco_op',
+  'activity',
   'files_affected',
   'harness',
   'canopy_injection_tokens',
@@ -39,6 +40,8 @@ export function assembleToolOutcome(prior: ToolAssembly | null, incoming: ToolAs
   const call = prior.call ?? incoming.call;
   if (prior.call === null && incoming.call !== null)
     for (const key of callFields) values[key] = incoming.values[key] ?? null;
+  // A call stored before what it did was told learns it when it is read again.
+  values.activity ??= incoming.values.activity;
   const takes =
     incoming.outcome.origin === 'reported'
       ? prior.outcome.origin === 'synthetic' || order(incoming.outcome, prior.outcome) >= 0

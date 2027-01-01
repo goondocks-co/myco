@@ -12,6 +12,16 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "not_visible",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "run_command",
+        "field": "CommandLine"
+      },
+      {
+        "tool": "run_shell_command",
+        "field": "command"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {
@@ -185,6 +195,12 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "Bash",
+        "field": "command"
+      }
+    ],
     "planTags": [
       "ultraplan"
     ],
@@ -358,6 +374,16 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "run_commands",
+        "field": "command"
+      },
+      {
+        "tool": "run_commands",
+        "field": "cmd"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {
@@ -625,6 +651,20 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
         "outputAt": "payload.item.results"
       }
     ],
+    "commandTools": [
+      {
+        "tool": "exec_command",
+        "field": "command"
+      },
+      {
+        "tool": "exec_command",
+        "field": "cmd"
+      },
+      {
+        "tool": "shell",
+        "field": "command"
+      }
+    ],
     "planTags": [
       "proposed_plan"
     ],
@@ -749,6 +789,20 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "run_in_terminal",
+        "field": "command"
+      },
+      {
+        "tool": "bash",
+        "field": "command"
+      },
+      {
+        "tool": "powershell",
+        "field": "command"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {
@@ -871,6 +925,12 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "not_visible",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "Shell",
+        "field": "command"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {
@@ -997,6 +1057,12 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "bash",
+        "field": "command"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {
@@ -1073,6 +1139,12 @@ export const CAPTURE_RULE_BUNDLES: readonly CaptureRuleBundle[] = [
       "filesEdited": "observed",
       "commits": "member_report_required"
     },
+    "commandTools": [
+      {
+        "tool": "bash",
+        "field": "command"
+      }
+    ],
     "planTags": [],
     "fileTools": [
       {

@@ -24,6 +24,8 @@ const line = (type: string, payload: Record<string, unknown>, timestamp?: string
 const user = (turn: string, timestamp?: string) => line('turn_context', { turn_id: turn })
   + line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: turn }] }, timestamp);
 const output = (id: string) => line('response_item', { type: 'function_call_output', call_id: id, output: 'ok' });
+/** The command lines of the wide turn's calls, by their place in it. */
+const COMMANDS: Readonly<Record<number, string>> = { 6: 'routr launch --name a && routr wait --name a', 7: 'echo "routr stop"', 8: 'myco server update', 155: 'routr stop --name private-words' };
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
 
 test('long-session routes keep exact rollups across sealed pages, late outcomes and file filters on native and D1', async () => {
@@ -31,10 +33,11 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
     let text = user('wide', new Date(now - 30_000).toISOString());
     for (let i = 0; i < 160; i += 1) {
-      const name = i === 0 ? 'apply_patch' : i === 1 ? 'Read' : i < 4 ? 'mcp__myco__myco_spores' : `tool${i % 10}`;
+      const name = i === 0 ? 'apply_patch' : i === 1 ? 'Read' : i < 4 ? 'mcp__myco__myco_spores'
+        : i < 6 ? 'mcp__plugin_hypha_hypha__create_task' : COMMANDS[i] !== undefined ? 'exec_command' : `tool${i % 10}`;
       text += line('response_item', i === 0
         ? { type: 'custom_tool_call', call_id: `c${i}`, name, input: '*** Begin Patch\n*** Add File: edited.ts\n+ok\n*** End Patch' }
-        : { type: 'function_call', call_id: `c${i}`, name, arguments: JSON.stringify({ op: 'save', path: i === 1 ? 'read.ts' : i === 150 ? 'late-read.ts' : undefined, padding: 'x'.repeat(56_000) }) });
+        : { type: 'function_call', call_id: `c${i}`, name, arguments: JSON.stringify({ op: 'save', cmd: COMMANDS[i], path: i === 1 ? 'read.ts' : i === 150 ? 'late-read.ts' : undefined, padding: 'x'.repeat(56_000) }) });
       if (i !== 3 && i !== 159) text += output(`c${i}`);
     }
     text += line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'closing reply past the head pages' }] });
@@ -47,7 +50,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const token = await db.prepare(`SELECT created_by_token_id AS id FROM sessions WHERE session_id='long'`).first<{ id: string }>();
     expect((await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(901), sessionId: 'long', kind: 'tool.failure', createdAt: now + 1,
-        payload: { toolCallId: uuid(902), promptId: first, toolName: 'Bash', input: {}, success: false, errorMessage: 'command failed' } }), env)).persisted, target).toBe(true);
+        payload: { toolCallId: uuid(902), promptId: first, toolName: 'exec_command', input: { command: 'routr check report.md' }, success: false, errorMessage: 'command failed' } }), env)).persisted, target).toBe(true);
     await publishDocuments(env, now + 1_800_001, limits());
     await db.prepare(`UPDATE members SET role='admin',github_id=? WHERE id='member'`).bind(LINKED_SUB).run();
     const bindings = { MYCO_DB: db, BUCKET: blobs, ...OWNER_ENV, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() };
@@ -62,6 +65,9 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const wide = (await list()).rows[0]!;
     expect(wide, target).toMatchObject({ toolCallCount: 161, failedTools: 1, mycoCalls: 2, headline: null,
       toolRollup: { filesEdited: 1, firstError: 'command failed', myco: [{ name: 'myco_spores:save', count: 2, failed: 0 }] } });
+    expect(wide.toolsUsed, target).toEqual({ hypha: 2, routr: 4, myco: 3 });
+    expect(wide.toolRollup!.actions, target).toEqual([{ name: 'hypha/create_task', count: 2, failed: 0 }, { name: 'myco/server update', count: 1, failed: 0 },
+      { name: 'routr/check', count: 1, failed: 1 }, ...['launch', 'stop', 'wait'].map(action => ({ name: `routr/${action}`, count: 1, failed: 0 }))]);
     expect(wide.toolRollup!.tools.length, target).toBe(9);
     expect(wide.toolRollup!.tools.reduce((n, row) => n + row.count, 0), target).toBe(161);
     expect((await db.prepare(`SELECT page FROM session_pages WHERE owner=? ORDER BY page DESC LIMIT 1`).bind(first).first<{ page: number }>())!.page, target).toBeGreaterThan(4);
@@ -71,7 +77,8 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     expect(detail.toolCounts.shown, target).toBeLessThan(161);
     expect(detail.tools, target).toMatchObject({ total: 161, failed: 1, complete: false, files: ['edited.ts'], filesNamed: 3 });
     expect(detail.responses.map(reply => reply.text), target).toEqual(['closing reply past the head pages']);
-    for (const filter of ['failed', 'myco']) expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=' + filter)).rows.map(r => r.promptId), target).toEqual([first]);
+    for (const filter of ['failed', 'myco', 'hypha', 'routr', `routr&turn=${first}`]) expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=' + filter)).rows.map(r => r.promptId), target).toEqual([first]);
+    expect((await get<{ rows: CatalogTurnRow[] }>(`/turns?filter=routr&turn=${(await list()).rows[1]!.promptId}`)).rows, target).toEqual([]);
     const middle = (await list()).rows.find(row => row.preview === 'middle')!;
     for (const [order, starts, ends] of [['asc', 'wide', 'last'], ['desc', 'last', 'wide']]) {
       const query = '/turns?limit=2&order=' + order;
@@ -99,7 +106,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const edited = await get<{ files: unknown[]; shellEditsUnseen: boolean }>('/files?kind=edited');
     expect(edited, target).toMatchObject({ files: [{ path: 'edited.ts', calls: 1, edits: 1, lastTurn: first }], shellEditsUnseen: true });
     expect(await get('/files?kind=read'), target).toMatchObject({ files: [{ path: 'late-read.ts', calls: 1, edits: 0, lastTurn: first }, { path: 'read.ts', calls: 1, edits: 0, lastTurn: first }] });
-    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2 } });
+    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2, toolsUsed: { hypha: 2, routr: 4, myco: 3 } } });
     expect(await get('/family'), target).toMatchObject({ startedBy: null, continues: null, chain: [], children: [], cursor: null });
     const card = { ...NONE_CARD('mechanical'), done: 'Ran the build.\nOutcome: quoted inside Done', files: ['src/a, b.ts'], outcome: 'Completed the change', decisions: [{ decision: 'ship', reason: 'ready' }] };
     const current = await db.prepare(`SELECT changes FROM turn_cards WHERE turn_key=?`).bind(first).first<{ changes: number }>();
@@ -131,9 +138,11 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     await db.prepare(`DELETE FROM session_edit_paths WHERE session_id='long'`).run();
     await db.prepare(`UPDATE session_prompts SET tool_state=NULL,tool_rollup=NULL,rollup_build=NULL,failed_tools=0,myco_calls=0 WHERE session_id='long'`).run();
     await db.prepare(`UPDATE session_documents SET rollup_after=-1,rollup_page=0,myco_build=0,myco_calls=0,failed_tools=0 WHERE session_id='long'`).run();
+    expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=hypha')).rows, target).toEqual([]);
     expect(await get(''), target).toMatchObject({ toolEvidenceReady: false, visibility: { nestedToolCalls: 'not_visible' } });
     for (let pass = 0; pass < 10; pass += 1) if (!(await locatePrompts(env, limits())).more) break;
-    expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, failedTools: 1, mycoCalls: 2, headline: 'Completed the change' });
+    expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, toolsUsed: wide.toolsUsed, failedTools: 1, mycoCalls: 2, headline: 'Completed the change' });
+    expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=hypha')).rows.map(r => r.promptId), target).toEqual([first]);
     expect(await get(''), target).toMatchObject({ counts: { mycoCalls: 2, failedTools: 1 } });
     for (const path of ['/turns?filter=bad', '/files?kind=bad', '/family?cursor=bad', '/family?limit=many']) {
       expect((await worker.fetch(await asOwner(db, base + path), bindings)).status, target).toBe(400);
@@ -142,9 +151,10 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       const send = (suffix: number, promptId: string | undefined, ok: boolean) => ingestEvent(db,
         { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
         envelope({ eventId: uuid(8400 + index * 10 + suffix), sessionId: 'long', kind: ok ? 'tool.use' : 'tool.failure', createdAt: now + suffix,
-          payload: { toolCallId: uuid(8500 + index), ...(promptId === undefined ? {} : { promptId }), toolName: 'Bash', input: {}, success: ok, ...(!ok ? { errorMessage: 'owner failure' } : {}) } }), env);
+          payload: { toolCallId: uuid(8500 + index), ...(promptId === undefined ? {} : { promptId }), toolName: 'exec_command', input: { command: 'routr status' }, success: ok, ...(!ok ? { errorMessage: 'owner failure' } : {}) } }), env);
       expect((await send(1, undefined, success)).persisted, target).toBe(true);
       await publishDocuments(env, now + 1_800_010, limits());
+      expect(await get(''), target).toMatchObject({ unplacedToolCalls: 1 + index, counts: { toolsUsed: { hypha: 2, routr: 5 + index, myco: 3 } } });
       expect((await send(2, first, !success)).persisted, target).toBe(true);
       await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
         envelope({ eventId: uuid(8550 + index), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
@@ -152,6 +162,13 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       await publishDocuments(env, now + 1_800_020, limits());
       expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 162 + index, failedTools: 1, mycoCalls: 2 });
     }
+    // A call stored without what it did learns it when it is read again.
+    await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
+      envelope({ eventId: uuid(8570), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
+        payload: { toolCallId: uuid(8560), promptId: first, toolName: 'exec_command', input: { command: 'routr launch' }, success: true } }), env);
+    await publishDocuments(env, now + 1_800_025, limits());
+    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 163, toolsUsed: { routr: 5 } });
+    expect(await get(''), target).toMatchObject({ counts: { toolsUsed: { routr: 7 } } });
     await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(8600), sessionId: 'long', kind: 'tool.failure', createdAt: now + 4,
         payload: { toolCallId: uuid(8601), promptId: first, toolName: 'unknown', input: { path: 'rename-a.ts' }, success: false, errorMessage: 'unknown call' } }), env);
