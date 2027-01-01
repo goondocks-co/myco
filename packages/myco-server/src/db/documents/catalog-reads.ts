@@ -8,7 +8,7 @@ export interface DocumentCountersRow {
   turns: number; user_turns: number; person_entries: number; nested_tools: number; tool_evidence_ready: number;
   prompts: number; instruction_prompts: number; replies: number; tool_calls: number; failed_tools: number; files_edited: number; myco_calls: number; plans: number;
   last_record_at: number | null; first_prompt: string | null; attachments: number;
-  script_calls: number; unplaced_tool_calls: number; tools_by_name: string; tools_used: string;
+  script_calls: number; unplaced_tool_calls: number; tools_by_name: string; tools_used: string; tools_with_turns: string;
 }
 
 const counters = read<[project: string, session: string], DocumentCountersRow>({ name: 'documentCatalog.counters', sql:
@@ -24,6 +24,9 @@ const counters = read<[project: string, session: string], DocumentCountersRow>({
           AND e.kind IN ('tool','myco') AND e.kind='tool' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS})) ELSE '[]' END AS tools_by_name,
       (SELECT json_group_object(u.name,u.n) FROM session_turn_entries u
         WHERE u.project_id=d.project_id AND u.session_id=d.session_id AND u.generation=d.generation AND u.owner='${SESSION_OWNER}' AND u.kind='used') AS tools_used,
+      (WITH RECURSIVE tools(tool) AS (SELECT MIN(t.tool) FROM session_tool_turns t WHERE t.project_id=d.project_id AND t.session_id=d.session_id AND t.generation=d.generation
+          UNION ALL SELECT (SELECT MIN(t.tool) FROM session_tool_turns t WHERE t.project_id=d.project_id AND t.session_id=d.session_id AND t.generation=d.generation AND t.tool>tools.tool)
+          FROM tools WHERE tools.tool IS NOT NULL) SELECT json_group_array(tool) FROM tools WHERE tool IS NOT NULL) AS tools_with_turns,
       (SELECT COUNT(*) FROM session_prompts p WHERE p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation AND p.origin='user' AND COALESCE(p.claim,'')<>'context') AS person_entries,
       (SELECT COUNT(*) FROM attachments a WHERE a.project_id = d.project_id AND a.session_id = d.session_id) AS attachments
     FROM session_documents d CROSS JOIN totals LEFT JOIN session_turn_entries script

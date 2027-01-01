@@ -99,5 +99,5 @@ export interface SessionEvidence {
   observedFilesEdited: number;
   fileEdits: { state: 'count'; count: number } | { state: 'unknown'; observed: number } | { state: 'not_visible' };
   visibility: { nestedToolCalls: 'recorded' | 'not_visible'; toolCalls: 'recorded' | 'not_visible'; failedTools: 'recorded' | 'not_visible'; mycoCalls: 'recorded' | 'not_visible'; filesEdited: 'recorded' | 'observed' | 'not_visible'; commits: 'not_visible' };
-  counts: { prompts: number; userPrompts: number; promptEntries: number; toolCalls: number; failedTools: number; mycoCalls: number; toolsUsed: Record<string, number>; responses: number; plans: number; attachments: number };
+  counts: { prompts: number; userPrompts: number; promptEntries: number; toolCalls: number; failedTools: number; mycoCalls: number; toolsUsed: Record<string, number>; toolsWithTurns: string[]; responses: number; plans: number; attachments: number };
 }

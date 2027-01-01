@@ -135,7 +135,11 @@ export const codexParser: TranscriptParser = {
     for (const line of lines) {
       const { value, offset, undatedAt } = line;
       const opened = turnOpened(value);
-      if (opened !== undefined && held.turn?.id !== opened) held.turn = { id: opened, opened: false };
+      if (opened !== undefined && held.turn?.id !== opened) {
+        // A turn cut off before its user's message and its end leaves its hook text with the turn before, not with the next person's words.
+        if (promptId !== undefined) events.push(...injectedWith(held, { createdAt: lineTime(value, now, undatedAt), offset }));
+        held.turn = { id: opened, opened: false };
+      }
       const completed = await completedTool(input, capture, { value, offset, undatedAt }, { promptId, turnId: held.turn?.id, directCalls: pending });
       if (completed !== null) { events.push(completed); continue; }
       // A turn that was answered or ended without a user's message has none to come: its hook text joins the turn before.

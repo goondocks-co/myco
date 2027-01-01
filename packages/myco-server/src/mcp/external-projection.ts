@@ -50,7 +50,7 @@ const SESSION_IN_FULL: SeenFields = {
   visibility: named('toolCalls', 'failedTools', 'mycoCalls', 'filesEdited', 'commits', 'nestedToolCalls'),
   toolsByName: named('toolName', 'count'),
   fileEdits: named('state', 'count', 'observed'),
-  counts: { ...named('userPrompts', 'mycoCalls', 'prompts', 'promptEntries', 'toolCalls', 'failedTools', 'responses', 'plans', 'attachments'), toolsUsed: COUNTS },
+  counts: { ...named('userPrompts', 'mycoCalls', 'prompts', 'promptEntries', 'toolCalls', 'failedTools', 'responses', 'plans', 'attachments', 'toolsWithTurns'), toolsUsed: COUNTS },
   release: RELEASE,
 };
 

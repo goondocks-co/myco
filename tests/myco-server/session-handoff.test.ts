@@ -198,17 +198,21 @@ describe('work handed over through another tool', () => {
     await start(token, 'early', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
     const read: Record<string, unknown> = {};
     for (const [index, session] of ['hosted', 'typed', 'asked', 'early'].entries()) {
-      const text = ['Check the stock', 'Count the till too'].map((content, turn) => JSON.stringify({ type: 'user', uuid: `${session}-${turn}`, promptId: `p${turn}`, origin: { kind: 'human' },
-        message: { role: 'user', content }, timestamp: new Date(now + turn * 1000).toISOString() })).join('\n') + '\n';
+      const asked = (content: string, turn: number) => ({ type: 'user', uuid: `${session}-${turn}`, promptId: `p${turn}`, origin: { kind: 'human' }, message: { role: 'user', content } });
+      const text = [asked('Your task is in /work/task.md. Read that whole file now.', 0),
+        { type: 'assistant', uuid: `${session}-read`, message: { content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: '/work/task.md' } }] } },
+        { type: 'user', uuid: `${session}-seen`, message: { content: [{ type: 'tool_result', tool_use_id: 'read', is_error: false, content: '     1\tCheck the stock' }] } },
+        asked('Count the till too', 1)].map((line, at) => JSON.stringify({ ...line, timestamp: new Date(now + at * 1000).toISOString() })).join('\n') + '\n';
       await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session, transcript: `tx_${String(index).repeat(32)}`, text, now, baseOffset: 0, agent: 'claude-code' });
       for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
       const get = async (path: string) => await (await worker.fetch(await asOwner(db, `/api/projects/proj_1/sessions/${session}${path}`), { ...env, ...OWNER_ENV })).json() as any;
-      const turns = (await get('/turns?origins=user,agent_dispatch&order=asc')).rows as { promptId: string; origin: string }[];
+      const turns = (await get('/turns?origins=user,agent_dispatch&order=asc')).rows as { promptId: string; origin: string; lead: string | null }[];
       const learned = await Promise.all(turns.map(async ({ promptId }) => (await documentTurnInput(serverEnv, 'proj_1', session, promptId))!.origin));
-      read[session] = [(await get('')).personTurns, turns.map(({ origin }) => origin), learned];
+      read[session] = [(await get('')).personTurns, turns.map(({ origin }) => origin), learned, turns[0]!.lead];
     }
     const given = ['agent_dispatch', 'user'], own = ['user', 'user'];
-    expect(read).toEqual({ hosted: [1, given, given], typed: [2, own, own], asked: [2, own, own], early: [1, given, given] });
+    const task = 'Task from the launching agent: Check the stock';
+    expect(read).toEqual({ hosted: [1, given, given, task], typed: [2, own, own, null], asked: [2, own, own, null], early: [1, given, given, task] });
   });
 
   it('reads the whole of a long answer in a transcript', async () => {

@@ -39,8 +39,8 @@ export function storedFacts(stored: string | null): LeadFacts {
   } catch { return {}; }
 }
 
-/** What a session tells every turn's lead: its agent, whether another agent launched it, and its opening turn. */
-interface LeadSession { agent: string | null; launched: boolean; openingTurn: string | null }
+/** What a session tells every turn's lead: its agent, whether another agent launched it, whether one opened it by that or by the work it gave, and its opening turn. */
+interface LeadSession { agent: string | null; launched: boolean; openedByAnother: boolean; openingTurn: string | null }
 interface LeadTurn { promptId: string; origin: string; preview: string | null; leadFacts: string | null }
 
 /** A turn's lead, or null for a person's turn, whose own words lead it. */
@@ -50,7 +50,7 @@ export function turnLead(turn: LeadTurn, session: LeadSession): string | null {
   if (through?.from != null) return `${through.from}: ${clipLine(turn.preview ?? '')}`;
   if (notice !== undefined) return `Background command finished: ${notice.description}${notice.exitCode === null ? '' : ` (exit ${notice.exitCode})`}`;
   if (read !== undefined) {
-    if (session.launched && turn.promptId === session.openingTurn) return `Task from the launching agent: ${read}`;
+    if (session.openedByAnother && turn.promptId === session.openingTurn) return `Task from the launching agent: ${read}`;
     return `${session.launched ? 'From the launching agent' : 'Message'}: ${read}`;
   }
   // An outer element is presentation: its inner text when the preview holds it whole, else the text after its opening tag.

@@ -65,7 +65,7 @@ const session = (over: Record<string, unknown> = {}) => withLiveUntil({
 });
 const withLiveUntil = <T extends { endedAt: unknown; lastReceivedAt: unknown }>(row: T) => ({ liveUntil: row.endedAt === null ? (row.lastReceivedAt as number) + IDLE_CLOSE : null, lastActiveAt: row.lastReceivedAt, ...row });
 const page = (rows: unknown[], cursor: string | null = null) => Response.json({ rows, cursor });
-const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolsUsed: {}, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
+const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolsUsed: {}, toolsWithTurns: [], toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
 const NO_OUTCOME = { runs: [], spores: { total: 0, items: [] } };
 const DELETABLE = { by: 'you', contents: { subagents: 1, plans: 0, attachments: 2, spores: 3 } };
 const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
@@ -300,7 +300,7 @@ describe('the session reading page', () => {
       myco: [{ name: 'myco_search', count: 2, failed: 0 }], actions: [{ name: 'routr/launch', count: 1, failed: 0 }, { name: 'routr/wait', count: 2, failed: 1 }], told: { Bash: 3, mcp__myco__myco_search: 2 }, firstError: null, filesEdited: 0, lastRecordAt: NOW } });
     const { requested } = server({ ...routes({
       '/api/plugins': () => Response.json(pluginList(ROUTR)),
-      '/api/projects/x/sessions/s1': () => detail({}, { counts: { ...counts, mycoCalls: 2, toolsUsed: used } }),
+      '/api/projects/x/sessions/s1': () => detail({}, { counts: { ...counts, mycoCalls: 2, toolsUsed: used, toolsWithTurns: ['hypha', 'myco', 'routr'] } }),
       '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([row]),
       [`/api/projects/x/sessions/s1/turns/${P1}`]: async () => Response.json({ ...await (routes()[`/api/projects/x/sessions/s1/turns/${P1}`]!() as Response).json(), tools: {
         evidenceReady: true, complete: true, total: 10, nested: 0, failed: 2, byTool: [], files: [], filesNamed: 0, myco: [], actions: [],
@@ -324,9 +324,11 @@ describe('the session reading page', () => {
     cleanup();
     // A server from before the counts is read beside a newer page.
     const { toolsUsed: _, ...older } = { ...row, toolRollup: { ...row.toolRollup!, actions: undefined, told: undefined } };
-    server(routes({ '/api/projects/x/sessions/s1': () => detail({}, { counts }), '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([older]) }));
+    server(routes({ '/api/plugins': () => Response.json(pluginList(ROUTR)), '/api/projects/x/sessions/s1': () => detail({}, { counts: { ...counts, toolsWithTurns: ['routr'] } }), '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([older]) }));
     mount('/p/x/sessions/s1');
     expect([...(await screen.findByTestId('tool-use')).querySelectorAll('[data-tool-use]')].map((each) => each.getAttribute('data-tool-use'))).toEqual(['myco']);
+    // A tool whose messages alone are here can be filtered by as well.
+    expect(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: ROUTR.name })).toBeTruthy();
   });
 
   it('links each related session to its page in its own Project, and names that Project where it is another one', async () => {

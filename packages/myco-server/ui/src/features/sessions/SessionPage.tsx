@@ -141,7 +141,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const setAside = setAsideSentence(answer.setAside);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
-    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} summariesWait={answer.summariesWait ?? null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} toolsUsed={counts.toolsUsed} turnsTotal={answer.turns} typedTotal={answer.personTurns} author={author} now={now} />,
+    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} summariesWait={answer.summariesWait ?? null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} toolsWithTurns={counts.toolsWithTurns} turnsTotal={answer.turns} typedTotal={answer.personTurns} author={author} now={now} />,
     activity: <SessionActivity projectId={projectId} sessionId={session.sessionId} now={now} />,
     outcomes: <SessionOutcomes projectId={projectId} sessionId={session.sessionId} now={now} />,
     spores: <SessionSpores projectId={projectId} sessionId={session.sessionId} now={now} />,

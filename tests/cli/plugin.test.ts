@@ -17,6 +17,8 @@ it('says whether Myco can use a manifest, and where it is wrong', () => {
   };
   const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk'] } };
   expect(check(desk).usable).toBe(true);
+  const messages = { tag: 'desk-note', person: { attribute: 'by', is: 'owner' }, sender: 'name' };
+  expect(check({ ...desk, messages }).said.length).toBeGreaterThan(check(desk).said.length);
   const wrong = check({ ...desk, recognise: { servers: ['myco'] } });
   expect([wrong.usable, wrong.said.includes('recognise.servers')]).toEqual([false, true]);
 });
