@@ -46,13 +46,19 @@ export const evidenceOfStart = (s: Stored, said: readonly EvidenceSaid[]): Bound
 /** One exchange of the session read with another: who gave, through which tool, and the work's name where Myco holds it. */
 export interface ExchangeRow { project_id: string; session_id: string; given: number; source: string; title: string | null; at: number }
 
-const LIVE_ELSEWHERE = `(SELECT MIN(o.project_id) FROM sessions o INDEXED BY idx_sessions_telemetry_id
-    WHERE o.session_id=e.other_session AND ${notTombstonedSql('o')} AND o.project_id IN (SELECT project_id FROM v) GROUP BY o.session_id HAVING COUNT(*)=1)`;
-/** The Project of the session a row names, for this viewer. */
-const NAMED = `COALESCE((SELECT o.project_id FROM sessions o WHERE o.project_id=e.project_id AND o.session_id=e.other_session AND ${notTombstonedSql('o')}), ${LIVE_ELSEWHERE})`;
-/** A session its own launcher started while it held the same work is that one's child, and took nothing itself: what starts a session passes its surroundings on. */
+const liveElsewhere = (session: string) => `(SELECT MIN(o.project_id) FROM sessions o INDEXED BY idx_sessions_telemetry_id
+    WHERE o.session_id=${session} AND ${notTombstonedSql('o')} AND o.project_id IN (SELECT project_id FROM v) GROUP BY o.session_id HAVING COUNT(*)=1)`;
+/** The Project of the live session that `session` names in a row of `project`, for this viewer. */
+const projectNamed = (project: string, session: string) =>
+  `COALESCE((SELECT o.project_id FROM sessions o WHERE o.project_id=${project} AND o.session_id=${session} AND ${notTombstonedSql('o')}), ${liveElsewhere(session)})`;
+const NAMED = projectNamed('e.project_id', 'e.other_session');
+/**
+ * A session its own launcher started while it held the same work is that one's child, and took nothing itself: what
+ * starts a session passes its surroundings on. The launcher is the session this viewer is told of as such, and no other.
+ */
 const TOOK_ITSELF = (x: string) => `NOT (${x}.kind='took_work' AND EXISTS (SELECT 1 FROM sessions c JOIN session_evidence l INDEXED BY idx_session_evidence_exchange
       ON l.exchange=${x}.exchange AND l.source=${x}.source AND l.kind='took_work' AND l.other_session='' AND l.session_id=c.launch_parent_session_id
+        AND l.project_id=${projectNamed('c.project_id', 'c.launch_parent_session_id')}
     WHERE c.project_id=${x}.project_id AND c.session_id=${x}.session_id))`;
 const TITLE = `CASE e.source WHEN 'myco' THEN (SELECT NULLIF(TRIM(p.title),'') FROM plans p WHERE p.project_id=e.project_id AND p.plan_key=e.exchange AND ${notTombstonedSql('p')}) END AS title`;
 
@@ -70,7 +76,7 @@ const EXCHANGES = slottedRead<ExchangeRow>('lineage.exchanges',
       FROM session_evidence m JOIN session_evidence o INDEXED BY idx_session_evidence_exchange
         ON o.exchange=m.exchange AND o.source=m.source AND o.kind=CASE m.kind WHEN 'gave_work' THEN 'took_work' ELSE 'gave_work' END AND o.other_session=''
       WHERE m.project_id={project} AND m.session_id={session} AND m.other_session='' AND NOT (o.project_id=m.project_id AND o.session_id=m.session_id)
-        AND o.project_id IN (SELECT project_id FROM v) AND ${TOOK_ITSELF('m')} AND ${TOOK_ITSELF('o')}
+        AND +o.project_id IN (SELECT project_id FROM v) AND ${TOOK_ITSELF('m')} AND ${TOOK_ITSELF('o')}
         AND EXISTS (SELECT 1 FROM sessions r WHERE r.project_id=o.project_id AND r.session_id=o.session_id AND ${notTombstonedSql('r')}))
   WHERE project_id IS NOT NULL ORDER BY at DESC,project_id,session_id LIMIT {limit}`);
 

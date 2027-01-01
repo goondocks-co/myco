@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { StreamableHTTPClientTransport, type Client } from '@modelcontextprotocol/client';
+import { DECLARATIONS } from '@goondocks/myco-shared/activity/declarations';
 import { readToolFile } from '@goondocks/myco-shared/activity/tool-file';
 import { terminalSafe } from '@goondocks/myco-shared/terminal-safe';
 import { credentialRequiredError } from '@myco/mcp/credential-refusal.js';
@@ -34,7 +35,8 @@ async function checkFile(file: string | undefined): Promise<void> {
   if ('problems' in read) return fail(['Myco can not use this file:', ...read.problems.map((problem) => `  ${terminalSafe(problem)}`)].join('\n'));
   const { name, recognise: { servers = [], commands = [] }, show } = read.tool;
   const known = [...servers.map((server) => `the MCP server ${server}`), ...commands.map((command) => `the command ${command}`)].join(', ');
-  return writeStdout(`Myco can use this file. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.\n`);
+  const replaced = DECLARATIONS.some(({ id }) => id === read.tool.id) ? ` Myco comes with a file for "${read.tool.id}", which this one would replace.` : '';
+  return writeStdout(`Myco can use this file. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.${replaced}\n`);
 }
 
 export async function run(args: string[], _vaultDir: string): Promise<void> {

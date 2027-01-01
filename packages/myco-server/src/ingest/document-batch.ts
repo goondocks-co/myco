@@ -415,7 +415,7 @@ export class DocumentBatch {
       const record = incoming.k === 'tool' ? { ...incoming, harness: incoming.harness ?? harness } : incoming;
       const activity = record.captured_myco_activity;
       delete record.captured_myco_activity;
-      for (const said of record.captured_handed_work ?? []) this.handedWork.push({ ...said, at: record.created_at });
+      const handedWork = record.captured_handed_work ?? [];
       delete record.captured_handed_work;
       if (record.k === 'tool') {
         record.files_affected = toolFiles(record, harness);
@@ -432,6 +432,9 @@ export class DocumentBatch {
       }
       const newPlan = record.k === 'plan' && !(await this.planHeld(owner, planKeyOf(record)));
       const placed = await this.writer.upsert(record, owner);
+      // Another report of the call may have said already that it failed.
+      const stands = placed.outcome === 'unchanged' ? placed.held : placed.record;
+      if (stands.success === 1 && stands.reported_error !== true) for (const said of handedWork) this.handedWork.push({ ...said, at: record.created_at });
       if (placed.outcome !== 'unchanged') owner = placed.owner;
       out.push(placed.outcome === 'unchanged' ? null : placed.record);
       if (placed.outcome === 'unchanged') continue;

@@ -36,7 +36,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | Field | What it says |
 |---|---|
 | `format` | `1`. |
-| `id` | The name Myco stores. Lower-case letters, digits and `-`. Never change it. |
+| `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. Never change it. `key` and `failed` are taken. |
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are this tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
@@ -46,10 +46,10 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 
 | Field | What it says |
 |---|---|
-| `servers` | The names of its MCP servers, as people add them to their agent. |
+| `servers` | The names of its MCP servers, as people add them to their agent. Without `__`, which agents write between a server and its tool. |
 | `commands` | The programs a command line starts it with. |
 | `operationField` | For a server whose tools each do several things: the argument that says which, such as `op`. |
-| `toolPrefix` | How all its server's tools begin, such as `desk_`. Some agents record a call without its server's name; with a prefix Myco still knows it. |
+| `toolPrefix` | How all its server's tools begin, such as `desk_`. Some agents record a call without its server's name; with a prefix Myco still knows it. A tool without the prefix is then not counted. |
 | `toolCommand` | For a program that can call a tool of its server: `words`, what such a command starts with; `input`, the option with the arguments; `valued`, every option that is followed by a value. |
 
 ### `actions`
@@ -57,7 +57,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 The left side is one of these:
 
 - a tool of the server: `create_note`
-- a tool and its operation: `notes:create`, where `operationField` names the argument
+- a tool and its operation: `notes:create`. It needs `operationField`.
 - the first words of a command: `close`, or `server update`. The longest match counts.
 
 Uses without words of their own count as "Other". Of a command that has none, Myco stores only that it was "Other", never its text.
@@ -77,12 +77,12 @@ When one session gives work to another through your tool, Myco can show each of 
 }
 ```
 
-- `gave` and `took` name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
-- `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then field names.
+- Both `gave` and `took` are needed, with one to ten entries each. They name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
+- `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object.
 - `title` is optional and says where the work's name is. Its first line is shown.
 - `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the tool's `id` and a dot.
 
-**The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing.
+**The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing. The name behind `/` has letters, digits, `.`, `_` and `-`, at most 128.
 
 Myco links two sessions only when one gave and the other took the same value. A link is shown to people who may read both sessions.
 
@@ -102,3 +102,5 @@ A file has at most 64 KB and 200 actions. A server, a program or a prefix that a
 ## Add your tool
 
 Open a pull request on [Myco's repository](https://github.com/goondocks-co/myco) that adds the file to `packages/myco-shared/src/activity/declarations/` and names it in `index.ts` there. A server can't take a file of its own yet.
+
+If your file has a `started` name, add it to `STARTED_MEMBERS` in `packages/myco-shared/src/activity/exchange.ts` too. A machine sends Myco only the names listed there.

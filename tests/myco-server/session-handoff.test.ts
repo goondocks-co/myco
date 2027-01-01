@@ -3,11 +3,12 @@ import { describe, expect, it } from 'bun:test';
 import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import { startedWith } from '@myco/member/session-lineage.js';
 import worker from '@myco-server-worker/index.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { handoffOf } from '@myco-server-worker/core/lineage/handoff.js';
 import { keepHandedWork } from '@myco-server-worker/db/lineage/evidence.js';
 import { enterProjects } from './helpers/projects.js';
-import { envelope, memberHeaders, memberPost, publishFixture, publishFixtureDocuments, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { envelope, memberHeaders, memberPost, publishFixture, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { captureTranscriptIn } from './helpers/document-stores.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
@@ -74,7 +75,7 @@ describe('a handoff received', () => {
     expect(await receive(claimed)).toMatchObject({ handed_over_by: null, not_linked: expect.any(String), title: 'Claimed' });
     // Another machine's session takes nothing over, and neither does the one that prepared it.
     expect(await receive(handed, 'other')).toMatchObject({ ok: false });
-    await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' });
+    expect(await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' })).toMatchObject({ handed_over_by: null, not_linked: expect.any(String) });
 
     expect([met(await family('lead')), met(await family('worker')), met(await family('other'))]).toEqual([
       [['proj_1', 'worker', 'gave Publish the price field through myco']], [['proj_1', 'lead', 'got Publish the price field through myco']], []]);
@@ -147,17 +148,52 @@ describe('work handed over through another tool', () => {
     expect(await call(giver.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' })).toEqual(lead);
   });
 
-  it('reads the whole of a long answer in a transcript', async () => {
-    const { taker, start, family, met, now, serverEnv } = await rig();
-    const ask = `Count the shelves\n${'All of them. '.repeat(1_000)}`;
+  it('takes a session for its launcher’s child only by the launcher its reader is told of', async () => {
+    const { giver, taker, start, call, calls, family, met, db, sqlite } = await rig();
+    await start(giver.token, 'lead');
+    await calls(giver.token, 'lead', [[...gave(HUB)]]);
+    await start(taker.token, 'helper', 'proj_1', { ...begun(HUB), launchParentSessionId: 'starter' });
+    const linked = [['proj_1', 'helper', 'gave Check the stock through hypha']];
+    expect(met(await family('lead'))).toEqual(linked);
+    // Its own Project's session by that id is its launcher, whatever another Project has by the same name.
+    await start(taker.token, 'starter', 'proj_2', begun(HUB));
+    expect(met(await family('lead'))).toEqual([['proj_2', 'starter', 'gave Check the stock through hypha']]);
+    sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_2'");
+    await enterProjects(db, 'mem_machine_2', 'proj_1');
+    const seen = await call(taker.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' }) as SessionFamily;
+    expect(met(seen)).toEqual(linked);
+    await start(taker.token, 'starter');
+    expect(met(await family('lead'))?.map((row) => row[1]).sort()).toEqual(['helper', 'starter']);
+  });
+
+  /** A transcript in which the lead gave work once, and was answered so. */
+  const transcript = async (serverEnv: ServerEnv, now: number, ask: string, failed = false) => {
     const text = [{ type: 'user', uuid: 'asked', promptId: 'turn', message: { content: 'Hand it on' } },
       { type: 'assistant', uuid: 'called', message: { content: [{ type: 'tool_use', id: 'gave', name: 'mcp__hypha__create_task', input: { ask } }] } },
-      { type: 'user', uuid: 'answered', message: { content: [{ type: 'tool_result', tool_use_id: 'gave', content: [{ type: 'text', text: JSON.stringify({ task: { ask, uid: HUB } }) }] }] } },
+      { type: 'user', uuid: 'answered', message: { content: [{ type: 'tool_result', tool_use_id: 'gave', is_error: failed, content: [{ type: 'text', text: JSON.stringify({ task: { ask, uid: HUB } }) }] }] } },
     ].map((row) => JSON.stringify({ ...row, timestamp: new Date(now).toISOString() })).join('\n') + '\n';
     await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session: 'lead', transcript: 'tx_' + 'a'.repeat(32), text, now, baseOffset: 0, agent: 'claude-code' });
     for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
+  };
+
+  it('reads the whole of a long answer in a transcript', async () => {
+    const { taker, start, family, met, now, serverEnv } = await rig();
+    await transcript(serverEnv, now, `Count the shelves\n${'All of them. '.repeat(1_000)}`);
     await start(taker.token, 'hosted', 'proj_1', begun(HUB));
     expect(met(await family('hosted'))).toEqual([['proj_1', 'lead', 'got Count the shelves through hypha']]);
+  });
+
+  it('believes no report of success where the transcript says the call failed', async () => {
+    const { taker, start, family, met, now, env, serverEnv, db } = await rig();
+    await transcript(serverEnv, now, 'Check the stock', true);
+    const held = (await readFixtureRecords(serverEnv, 'proj_1', 'lead')).find(({ k }) => k === 'tool')!;
+    const [toolName, input, output] = gave(HUB), { token } = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
+    await enterProjects(db, 'member', 'proj_1');
+    const late = envelope({ eventId: uuid(900), sessionId: 'lead', kind: 'tool.use', createdAt: now, payload: { toolCallId: held.id, promptId: held.prompt_id, toolName, input, output: JSON.stringify(output), success: true } });
+    expect(await (await worker.fetch(memberPost(token, late), env)).json()).toMatchObject({ persisted: true });
+    for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
+    await start(taker.token, 'hosted', 'proj_1', begun(HUB));
+    expect(met(await family('hosted'))).toEqual([]);
   });
 
   it('links nothing by a number, a failed or a cut answer, one side alone, or a session the reader may not see', async () => {

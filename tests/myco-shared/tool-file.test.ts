@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { DECLARATIONS } from '@goondocks/myco-shared/activity/declarations';
 import { STARTED_MEMBERS } from '@goondocks/myco-shared/activity/exchange';
+import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
+import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
 import { readToolFile } from '@goondocks/myco-shared/activity/tool-file';
 
 const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk'], commands: ['desk'], operationField: 'do', toolPrefix: 'desk_', toolCommand: { words: 'call', input: '--with', valued: ['--with'] } },
@@ -28,22 +30,48 @@ describe('a tool’s file', () => {
   it.each<[string, unknown, string[]]>([
     ['a field Myco does not know', { ...desk, recognise: { ...desk.recognise, server: 'desk' } }, ['recognise']],
     ['another version', { ...desk, format: 2 }, ['format']],
-    ['nothing to know it by', { ...alone, recognise: {} }, ['recognise']],
+    ['nothing to know it by', { ...alone, recognise: {}, show: {} }, ['recognise']],
     ['an id or a name the page can not hold', { ...alone, id: 'failed', name: 'De\nsk' }, ['id', 'name']],
-    ['a field that says nothing alone', { ...alone, recognise: { commands: ['desk'], toolPrefix: 'desk_' } }, ['recognise.toolPrefix']],
+    ['a field that says nothing alone', { ...alone, recognise: { commands: ['desk'], toolPrefix: 'desk_' }, show: {} }, ['recognise.toolPrefix']],
     ['actions without words or with a wrong name', { ...desk, show: { actions: { open: '', '__proto__x': 'X', 'a:b:c': 'Y', close: 'x'.repeat(61) } } },
       ['show.actions.open', 'show.actions.__proto__x', 'show.actions.a:b:c', 'show.actions.close']],
     ['evidence it can not find, or that is not its own', handing({ action: 'desk_shut', exchange: 'note.key' }, [{ started: 'gen_ai.conversation.id' }, { action: 'desk_open', exchange: 'answer.key', when: 'x' }]),
       ['lineage.handedWork.gave.0.exchange', 'lineage.handedWork.took.1']],
     ['evidence of an action it does not declare, or of another tool’s member', handing({ action: 'desk_shut', exchange: 'answer.key' }, [{ started: 'gen_ai.conversation.id' }]),
       ['lineage.handedWork.gave.0.action', 'lineage.handedWork.took.0.started']],
-    ['evidence of a program’s calls', { ...desk, recognise: { commands: ['desk'] } }, ['lineage']],
-    ['what another tool has', { ...desk, recognise: { servers: ['hypha'], commands: ['myco'], toolPrefix: 'myco_plans' } }, ['recognise.servers', 'recognise.commands', 'recognise.toolPrefix']],
+    ['evidence of a program’s calls', { ...desk, recognise: { commands: ['desk'] } }, ['lineage', 'show.actions.desk_note:add']],
+    ['names no harness can spell, or that Myco keeps no more than a part of', { ...alone, recognise: { servers: ['my__desk'], toolPrefix: '_desk' }, show: { actions: { ['x'.repeat(70)]: 'X', a__b: 'Y' } } },
+      ['recognise.servers.0', 'recognise.toolPrefix', `show.actions.${'x'.repeat(70)}`, 'show.actions.a__b']],
+    ['an operation no argument names', { ...alone, recognise: { servers: ['desk'] } }, ['show.actions.desk_note:add']],
+    ['a command as evidence, or a side left out', handing({ action: 'close all', exchange: 'answer.key' }, null), ['lineage.handedWork.gave.0.action', 'lineage.handedWork.took']],
+    ['what another tool has', { ...alone, recognise: { servers: ['hypha'], commands: ['myco'], toolPrefix: 'myco_plans' }, show: {} }, ['recognise.servers', 'recognise.commands', 'recognise.toolPrefix']],
   ])('is refused for %s, and says where', (_, file, places) => {
     expect(problems(file).map((problem) => problem.split(': ')[0]!).sort()).toEqual([...places].sort());
   });
 
   it('is refused when it is no JSON, or too large', () => {
     for (const text of ['{', '[]', 'null', JSON.stringify({ ...desk, name: 'x'.repeat(70_000) })]) expect(problems(null, text)).toHaveLength(1);
+  });
+});
+
+describe('what a call proves', () => {
+  const tool = (exchange: string): ToolDeclaration => ({ ...desk, recognise: { servers: ['desk'] }, show: { actions: { open: 'Opened', take: 'Took' } },
+    lineage: { handedWork: { gave: [{ action: 'open', exchange, title: 'asked.text' }], took: [{ action: 'take', exchange }] } } });
+  const KEY = '7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10', said = (exchange: string, output: unknown, input: unknown = { key: KEY, text: `One\n${'two '.repeat(9)}` }) =>
+    handedWorkOfCall('mcp__desk__open', input, output, [tool(exchange)]).map((one) => [one.kind, one.exchange, one.title]);
+
+  it('is found where the file says, in what was asked or answered, however the answer is wrapped', () => {
+    const proven = [['gave_work', KEY, 'One']], text = (value: string) => ({ type: 'text', text: value });
+    expect(said('asked.key', 'Opened.')).toEqual(proven);
+    expect(said('answer.result.key', { result: { key: KEY } })).toEqual(proven);
+    expect(said('answer.key', { result: 'ok', key: KEY })).toEqual(proven);
+    expect(said('answer.key', [text('Done'), text(JSON.stringify({ key: KEY }))])).toEqual(proven);
+    expect(said('answer.key', { structuredContent: { key: KEY }, content: [text('Done')] })).toEqual(proven);
+  });
+
+  it('is nothing of a call without an answer, one that failed, or a value of another kind', () => {
+    for (const [path, output] of [['asked.key', undefined], ['asked.key', { isError: true }], ['answer.key', { key: 12 }], ['answer.key', { key: [KEY] }], ['answer.key.length', { key: KEY }], ['answer.constructor.name', {}], ['answer.key', { key: `https://desk.example/${KEY}` }]] as const) {
+      expect(said(path, output)).toEqual([]);
+    }
   });
 });

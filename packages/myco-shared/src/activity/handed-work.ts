@@ -1,5 +1,5 @@
 /** What a call, or a session's start, says of work that passes between two sessions, by what each tool's file counts as evidence. */
-import { toolAnswer } from '../myco-activity.js';
+import { callAnswer } from '../myco-activity.js';
 import { callArguments, namedCall } from './calls.js';
 import type { ToolDeclaration } from './contract.js';
 import { DECLARATIONS } from './declarations/index.js';
@@ -10,6 +10,8 @@ import { recognise } from './recognise.js';
 export interface HandedWorkEvidence { kind: 'gave_work' | 'took_work'; source: string; exchange: string; title: string | null }
 
 const TITLE_CHARS = 120;
+/** How far into a text its first line is looked for. */
+const TITLE_WITHIN = 2_000;
 
 /** What stands at a path such as `answer.task.uid`. */
 function at(path: string, roots: { asked: unknown; answer: unknown }): unknown {
@@ -17,22 +19,22 @@ function at(path: string, roots: { asked: unknown; answer: unknown }): unknown {
 }
 
 function firstLine(value: unknown): string | null {
-  const line = typeof value === 'string' ? value.trimStart().split(/[\r\n]/, 1)[0]!.replace(/\p{C}/gu, '').trim() : '';
+  const line = typeof value === 'string' ? value.slice(0, TITLE_WITHIN).trimStart().split(/[\r\n]/, 1)[0]!.replace(/\p{C}/gu, '').trim() : '';
   if (line === '') return null;
   const characters = [...line];
   return characters.length <= TITLE_CHARS ? line : `${characters.slice(0, TITLE_CHARS - 1).join('').trimEnd()}…`;
 }
 
-/** What a successful call of a server's tool proves. Its answer has to be whole: a cut one proves nothing. */
+/** What a successful call of a server's tool proves. Nothing is read from an answer that was cut. */
 export function handedWorkOfCall(toolName: string, input: unknown, output: unknown, declarations: readonly ToolDeclaration[] = DECLARATIONS): HandedWorkEvidence[] {
   const called = recognise(toolName, input, declarations);
   const handedWork = declarations.find(({ id }) => id === called?.tool)?.lineage?.handedWork;
   if (called === null || handedWork === undefined) return [];
-  const names = [called.action, `${called.action}:${called.operation}`];
+  const names = called.operation === null ? [called.action] : [called.action, `${called.action}:${called.operation}`];
   const sides = [...handedWork.gave.map((entry) => ({ kind: 'gave_work' as const, entry })), ...handedWork.took.flatMap((entry) => 'started' in entry ? [] : [{ kind: 'took_work' as const, entry }])]
     .filter(({ entry }) => names.includes(entry.action));
-  if (sides.length === 0) return [];
-  const answer = toolAnswer(output);
+  if (sides.length === 0 || output === undefined || output === null) return [];
+  const answer = callAnswer(output);
   if (answer === undefined) return [];
   const roots = { asked: callArguments(namedCall(toolName, input)?.input), answer };
   return sides.flatMap(({ kind, entry }) => {

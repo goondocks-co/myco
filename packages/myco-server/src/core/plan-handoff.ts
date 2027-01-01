@@ -10,8 +10,8 @@ import { HANDOFF_SOURCE, handoffOf } from './lineage/handoff.js';
 export interface ReceivedPlan {
   row: ProjectPlanRow;
   content: string | null;
-  /** Whether the plan hands work over at all. */
-  handsOver: boolean;
+  /** Why a plan that hands work over links nobody: the receiving session prepared it itself, or the one it names never saved it. */
+  notLinked: 'own' | 'unproven' | null;
   /** The session that did, where the one its handoff names wrote the plan itself. A plan's text alone proves nothing of another session. */
   from: string | null;
 }
@@ -21,8 +21,8 @@ export async function receivePlan(store: ContentStore, key: ProjectKey, { planKe
   const row = await getPlan(store.db, key, planKey);
   if (row === null) return null;
   const content = await processedBody(store, key, 'plan', row.planKey), handoff = content === null ? null : handoffOf(content);
-  const named = handoff?.session ?? null;
-  const from = named !== null && await sessionWrotePlan(store.db, { project: key.projectId, plan: row.planKey, session: named }) ? named : null;
+  const named = handoff?.session ?? null, own = named === sessionId;
+  const from = named !== null && !own && await sessionWrotePlan(store.db, { project: key.projectId, plan: row.planKey, session: named }) ? named : null;
   if (from !== null) await keepHandedWork(store.db, { projectId: key.projectId, sessionId, source: HANDOFF_SOURCE, exchange: row.planKey, from, at: now });
-  return { row, content, handsOver: handoff !== null, from };
+  return { row, content, notLinked: handoff === null || from !== null ? null : own ? 'own' : 'unproven', from };
 }

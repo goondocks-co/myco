@@ -32,8 +32,11 @@ function decoded(value: unknown): unknown {
   try { return JSON.parse(value) as unknown; } catch { return undefined; }
 }
 
-/** Decodes the MCP packet, the tool's JSON text, or the harness's text block carrying that JSON. */
-export function toolAnswer(output: unknown): Record<string, unknown> | undefined {
+/**
+ * What a call was answered: the MCP packet, the tool's JSON text, or the harness's text block carrying that JSON, each
+ * unwrapped to the object the tool gave; null where it gave none that is whole. Undefined where the answer says it failed.
+ */
+export function callAnswer(output: unknown): Record<string, unknown> | null | undefined {
   const decodedOutput = decoded(output);
   const hook = object(decodedOutput);
   if (hook?.result_type !== undefined && hook.result_type !== 'success') return;
@@ -43,10 +46,16 @@ export function toolAnswer(output: unknown): Record<string, unknown> | undefined
   if (packet?.isError === true || packet?.is_error === true || packet?.ok === false) return;
   const structured = object(packet?.structuredContent ?? packet?.structured_content);
   const blocks: unknown = packet?.content ?? parsed;
-  const block = Array.isArray(blocks) && blocks.length === 1 ? object(blocks[0]) : undefined;
-  const body = structured ?? (block?.type === 'text' || block?.type === 'output_text' ? object(decoded(block.text)) : packet);
-  const result = body !== undefined && Object.hasOwn(body, 'result') ? object(body.result) : body;
-  return body?.ok === false || result?.ok === false ? undefined : result;
+  const texts = Array.isArray(blocks) ? blocks.map(object).filter((block) => block?.type === 'text' || block?.type === 'output_text') : [];
+  const body = structured ?? (texts.length > 0 ? texts.map((block) => object(decoded(block!.text))).find((held) => held !== undefined) : packet);
+  return body?.ok === false ? undefined : body ?? null;
+}
+
+/** What a tool of Myco's own answered, which stands under `result` where its packet carries more. */
+function answer(output: unknown): Record<string, unknown> | undefined {
+  const body = callAnswer(output);
+  const result = body && Object.hasOwn(body, 'result') ? object(body.result) : body;
+  return result?.ok === false ? undefined : result ?? undefined;
 }
 
 function searchType(value: unknown): value is SearchResult['type'] {
@@ -115,7 +124,7 @@ export function extractMycoActivity(tool: string | undefined, rawInput: unknown,
 
   const input = callArguments(rawInput);
   if (input === null || (tool !== 'myco_search' && input.op !== 'get')) return;
-  const response = 'output' in evidence ? toolAnswer(evidence.output) : undefined;
+  const response = 'output' in evidence ? answer(evidence.output) : undefined;
   const captured = 'captured' in evidence && isCapturedMycoToolResult(evidence.captured) ? evidence.captured : undefined;
   if (response === undefined && captured === undefined) return;
 
