@@ -4,20 +4,23 @@ import { startedPrograms, type StartedProgram } from './commands.js';
 import { OTHER_ACTION, type CallActivity, type ToolAction, type ToolDeclaration } from './contract.js';
 import { DECLARATIONS } from './declarations/index.js';
 
-const TOOL_NAME = /^[a-z][a-z0-9_]*$/;
+const TOOL_NAME = /^[A-Za-z][\w.-]*$/;
 /** The most of an action's or an operation's name that is kept. */
 const NAME_CHARS = 64;
 /** The most actions one command line counts as. */
 const LINE_ACTIONS = 8;
 
-function actionName(call: NamedCall, { servers = [], toolPrefix }: ToolDeclaration): string | null {
+function actionName(call: NamedCall, { recognise: { servers = [], toolPrefix }, show }: ToolDeclaration): string | null {
   if (call.server !== null && !servers.includes(call.server)) return null;
   const onServer = servers.map((server) => toolOnServer(call.name, server)).find((name) => name !== null);
   const name = onServer ?? (call.server !== null || toolPrefix !== undefined ? call.name : null);
-  return name !== null && TOOL_NAME.test(name) && (toolPrefix === undefined || name.startsWith(toolPrefix) && name.length > toolPrefix.length) ? name : null;
+  if (name === null || !TOOL_NAME.test(name)) return null;
+  // `<server>-<tool>` may be a longer server's name: a tool with a `-` of its own is known by being declared.
+  if (call.server === null && name.includes('-') && call.name.endsWith(`-${name}`) && !Object.keys(show?.actions ?? {}).some((action) => action.split(':')[0] === name)) return null;
+  return (toolPrefix === undefined || name.startsWith(toolPrefix) && name.length > toolPrefix.length) ? name : null;
 }
 
-function serverAction({ id, operationField }: ToolDeclaration, name: string, input: unknown): ToolAction {
+function serverAction({ id, recognise: { operationField } }: ToolDeclaration, name: string, input: unknown): ToolAction {
   const operation = operationField === undefined ? undefined : callArguments(input)?.[operationField];
   return { tool: id, action: name.slice(0, NAME_CHARS), operation: typeof operation === 'string' ? operation.slice(0, NAME_CHARS) : null };
 }
@@ -34,7 +37,7 @@ export function recognise(toolName: string, input: unknown, declarations: readon
 }
 
 function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): ToolAction {
-  const { toolCommand, toolPrefix = '', actions = {} } = declaration;
+  const { recognise: { toolCommand, toolPrefix = '' }, show: { actions = {} } = {} } = declaration;
   const options = args.findIndex((arg) => arg.startsWith('-'));
   const words = options === -1 ? args : args.slice(0, options);
   const begins = (command: string) => command.split(' ').every((word, at) => words[at] === word);
@@ -55,7 +58,7 @@ function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): 
 export function recogniseCommand(command: unknown, declarations: readonly ToolDeclaration[] = DECLARATIONS): CallActivity {
   const { programs, whole } = startedPrograms(command);
   const actions = programs.flatMap((started) => {
-    const declaration = declarations.find(({ commands }) => commands?.includes(started.program));
+    const declaration = declarations.find(({ recognise: { commands } }) => commands?.includes(started.program));
     return declaration === undefined ? [] : [commandAction(started, declaration)];
   });
   return { actions: actions.slice(0, LINE_ACTIONS), shared: programs.length > 1 || !whole };

@@ -18,7 +18,7 @@ export const usedTools = (counts: Readonly<Record<string, number>> = {}): { tool
 /** An action in words; one its tool does not declare reads "Other". */
 export function actionWords(name: string): string {
   const at = name.indexOf('/');
-  const { actions = {} } = DECLARATIONS.find(({ id }) => id === name.slice(0, at)) ?? {}, action = name.slice(at + 1);
+  const { actions = {} } = DECLARATIONS.find(({ id }) => id === name.slice(0, at))?.show ?? {}, action = name.slice(at + 1);
   return Object.hasOwn(actions, action) ? actions[action]! : 'Other';
 }
 

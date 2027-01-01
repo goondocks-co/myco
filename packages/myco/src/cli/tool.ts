@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { StreamableHTTPClientTransport, type Client } from '@modelcontextprotocol/client';
+import { readToolFile } from '@goondocks/myco-shared/activity/tool-file';
+import { terminalSafe } from '@goondocks/myco-shared/terminal-safe';
 import { credentialRequiredError } from '@myco/mcp/credential-refusal.js';
 import { declaredCredentialSource, deploymentTransport, resolveDeploymentUpstream, withoutCredentialFlag } from '@myco/mcp/deployment-upstream.js';
 import { requireToolResult, withMcpClient as withTransportClient, type ToolCallError, type ToolCallOutcome } from '@myco/mcp/client-call.js';
@@ -22,7 +24,21 @@ interface ParsedCallArgs {
   input?: string;
 }
 
+/** Says whether Myco can read a tool's file, and what is wrong with it. It asks no Deployment. */
+async function checkFile(file: string | undefined): Promise<void> {
+  const fail = (said: string) => { process.exitCode = 1; return writeStdout(`${said}\n`); };
+  if (file === undefined) return fail('Usage: myco tool check <file>');
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf-8'); } catch (error) { return fail(`Could not read the file: ${(error as Error).message}`); }
+  const read = readToolFile(text);
+  if ('problems' in read) return fail(['Myco can not use this file:', ...read.problems.map((problem) => `  ${terminalSafe(problem)}`)].join('\n'));
+  const { name, recognise: { servers = [], commands = [] }, show } = read.tool;
+  const known = [...servers.map((server) => `the MCP server ${server}`), ...commands.map((command) => `the command ${command}`)].join(', ');
+  return writeStdout(`Myco can use this file. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.\n`);
+}
+
 export async function run(args: string[], _vaultDir: string): Promise<void> {
+  if (args[0] === 'check') return checkFile(args[1]);
   let source: CredentialSource | null;
   try {
     source = declaredCredentialSource(args);
@@ -104,7 +120,7 @@ export async function run(args: string[], _vaultDir: string): Promise<void> {
     return;
   }
 
-  await writeEnvelope({ ok: false, error: { code: 'unknown_command', message: 'Usage: tool <list|call> [args]' } });
+  await writeEnvelope({ ok: false, error: { code: 'unknown_command', message: 'Usage: tool <list|call|check> [args]' } });
   process.exitCode = 1;
 }
 

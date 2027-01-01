@@ -109,9 +109,9 @@ export const COMMANDS: Record<string, CommandRegistration> = {
   },
   tool: {
     group: "Project intelligence (answered by the Deployment for this project)",
-    usage: "<list|call>",
-    description: "List or call Myco tools as JSON",
-    help: "Usage: myco tool list | call <tool-name> --json --input <json|@file> [--credential registry|env]\n\nList or call Myco tools as JSON.\n",
+    usage: "<list|call|check>",
+    description: "List or call Myco tools as JSON, or check a tool's file",
+    help: "Usage: myco tool list | call <tool-name> --json --input <json|@file> [--credential registry|env]\n       myco tool check <file>\n\nList or call Myco tools as JSON. check says whether Myco can read the file that describes another tool.\n",
     run: async args => { runLaunchPreamble('tool', args); await (await import('./tool.js')).run(args, resolveVaultDir()); },
   },
   open: {

@@ -20,8 +20,9 @@ describe('whose call a tool call is', () => {
   });
 
   it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
-    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with', valued: ['--with', '--as'] },
-      actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } }];
+    const declared: ToolDeclaration[] = [{ format: 1, id: 'desk', name: 'Desk',
+      recognise: { servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with', valued: ['--with', '--as'] } },
+      show: { actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } } }];
     const of = (command: string) => recogniseCommand(command, declared);
     const action = (name: string, operation: string | null = null) => ({ tool: 'desk', action: name, operation });
     expect(of('desk open a')).toEqual({ actions: [action('open')], shared: false });
@@ -35,10 +36,13 @@ describe('whose call a tool call is', () => {
   });
 
   it('tells declared tools apart by their server, and a call that names no server is nobody’s', () => {
-    const declared: ToolDeclaration[] = [{ id: 'post', name: 'Post', servers: ['post'] }, { id: 'desk', name: 'Desk', servers: ['front-desk', 'desk'], operationField: 'do' }];
+    const declared: ToolDeclaration[] = [{ format: 1, id: 'post', name: 'Post', recognise: { servers: ['post'] }, show: { actions: { 'sort-mail': 'Sorted mail' } } },
+      { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['front-desk', 'desk'], operationField: 'do' } }];
     const of = (name: string, input: unknown = {}) => recognise(name, input, declared);
     expect([of('mcp__post__message'), of('mcp__plugin_post_post__message'), of('front-desk-message', { do: 'send' }), of('message'), of('mcp__outpost__message')]).toEqual([
       { tool: 'post', action: 'message', operation: null }, { tool: 'post', action: 'message', operation: null }, { tool: 'desk', action: 'message', operation: 'send' }, null, null]);
+    // A name with a hyphen or a capital is a tool's; behind a hyphen it may be a longer server's, unless the tool declares it.
+    expect(['mcp__post__sort-mail', 'mcp__post__newMail', 'post-sort-mail', 'post-office-message'].map((name) => of(name)?.action)).toEqual(['sort-mail', 'newMail', 'sort-mail', undefined]);
   });
 
   it('tells every action in words, whatever a server calls its tool', () => {

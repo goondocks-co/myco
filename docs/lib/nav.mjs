@@ -43,6 +43,11 @@ export const NAV = [
         title: 'Tools and skills',
         summary: 'Search, follow a source and record a finding.',
       },
+      {
+        slug: 'tool-files',
+        title: 'Show another tool',
+        summary: 'Describe a tool so sessions tell what was done with it.',
+      },
     ],
   },
   {
