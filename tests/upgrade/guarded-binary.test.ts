@@ -19,6 +19,11 @@ let stage: string;
 let restore: () => void;
 let deps: BinaryUpdateDeps;
 let stages: number;
+/** A release as the list of them gives it, with its program for one platform. */
+const released = (version: string, asset: string) => ({ tag_name: `myco/v${version}`, prerelease: true, assets: [
+  { name: asset, browser_download_url: 'fixture' }, { name: 'SHA256SUMS', browser_download_url: 'sums' },
+] });
+
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-guarded-update-'));
   restore = bindSandboxChildHome(root);
@@ -35,6 +40,7 @@ beforeEach(() => {
   deps = {
     home, cwd: root, localAppData: path.join(root, 'localappdata'), currentVersion: from, mycoBinary: live,
     resolveRefs: async () => ({ targetVersion: to, assetName: 'fixture', assetUrl: 'fixture', sha256sumsUrl: 'fixture' }),
+    targetTriple: () => 'linux-x64', fetchReleases: async () => [released(to, 'myco-linux-x64')],
     stageBinary: async () => { stages++; return { version: to, versionDir: stage }; },
     placeBinary: (source, dest, options) => placeExecutable(source, dest, { ...options, ready: () => ({ runs: true }) }),
     probeVersion: file => fs.readFileSync(file, 'utf8'),
@@ -180,10 +186,7 @@ it.skipIf(process.platform === 'win32')('refuses a manual Windows downgrade that
   const older = '2.0.0-alpha.1';
   deps.platform = 'win32';
   deps.targetTriple = () => 'windows-x64';
-  deps.fetchReleases = async () => [{ tag_name: 'myco/v' + older, prerelease: true, assets: [
-    { name: 'myco-windows-x64.exe', browser_download_url: 'fixture' },
-    { name: 'SHA256SUMS', browser_download_url: 'sums' },
-  ] }];
+  deps.fetchReleases = async () => [released(older, 'myco-windows-x64.exe')];
   fs.writeFileSync(path.join(stage, 'myco.exe'), '#!/bin/sh\necho ' + older + '\n');
   fs.chmodSync(path.join(stage, 'myco.exe'), 0o755);
   deps.placeBinary = placeExecutable;
