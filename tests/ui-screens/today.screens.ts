@@ -337,7 +337,8 @@ test.describe('Today', () => {
       }, window.since);
       expect(unbounded.rows.filter((row) => (row.startedAt ?? row.firstReceivedAt) >= window.until).length).toBeGreaterThan(0);
 
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(new Intl.DateTimeFormat('en-US', { timeZone: FIXTURE_TIMEZONE, weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(fixtureNow() - 24 * 3_600_000)));
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(new Intl.DateTimeFormat('en-US', { timeZone: FIXTURE_TIMEZONE, weekday: 'long', month: 'long', day: 'numeric',
+        ...(yesterday.slice(0, 4) === dayBefore(0).slice(0, 4) ? {} : { year: 'numeric' }) }).format(new Date(fixtureNow() - 24 * 3_600_000)));
       const list = timeline(page);
       for (const title of ['Image gallery lazy-loading added', 'Session reading page summary moved first', 'Markdown export keeps attachments', 'Currency rounding rule documented']) {
         await expect(list.getByText(title, { exact: true })).toBeVisible();
