@@ -11,7 +11,7 @@ import { reportSessionArtifact } from '@myco-server-worker/core/session-artifact
 import { asOwner, asOwnerPatch, asOwnerPost, MEMBER_SUB, OWNER_ENV } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { OUTSIDE_SESSION_WORDS } from '@goondocks/myco-shared/session-family';
-import { FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/lineage.js';
+import { FAMILY_REFUSALS, FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { telemetryBatch, telemetrySpan } from './helpers/telemetry.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
@@ -226,7 +226,7 @@ describe('a session\'s family', () => {
   });
 
   it('guesses between no two Projects a reader is in, and follows a start that arrives late', async () => {
-    const { add, sqlite, db, reader } = await family();
+    const { add, sqlite, db, reader, get } = await family();
     await seedProjects(db, 'proj_3');
     const all = await reader('proj_1', 'proj_2', 'proj_3');
     add('proj_1', 'worker', 2, { launch: 'lead' });
@@ -239,6 +239,16 @@ describe('a session\'s family', () => {
     expect(await ends()).toEqual([{ outside: true }, []]);
     sqlite.run("DELETE FROM sessions WHERE project_id='proj_3' AND session_id='lead'");
     expect(await ends()).toEqual([{ outside: false, projectId: 'proj_2', sessionId: 'lead' }, ['worker']]);
+    // A page of the other Project's session goes on for that one alone.
+    add('proj_1', 'next', 3, { launch: 'lead' });
+    const siblings = '/api/projects/proj_1/sessions/worker/family?of=lead&limit=1';
+    add('proj_1', 'last', 4, { launch: 'lead' });
+    const { cursor } = await all.get(siblings) as SessionFamily;
+    expect(cursor).not.toBeNull();
+    add('proj_1', 'lead', 1);
+    const old = await get(`${siblings}&cursor=${encodeURIComponent(cursor!)}`, MEMBER_SUB);
+    expect([old.status, JSON.stringify(old.body).includes(FAMILY_REFUSALS.invalid_cursor)]).toEqual([400, true]);
+    sqlite.run("DELETE FROM sessions WHERE project_id='proj_1' AND session_id IN ('lead','next','last')");
     // The earlier start names nobody.
     sqlite.run("UPDATE sessions SET launch_parent_session_id=NULL WHERE project_id='proj_1' AND session_id='worker'");
     expect(await ends()).toEqual([null, []]);

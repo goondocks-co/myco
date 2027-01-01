@@ -60,7 +60,7 @@ function decodeText(text: string): string | null {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(fromBase64(text)); } catch { return null; }
 }
 
-/** A children cursor names the Project, the anchor and the parent it was made for, and the last child shown. */
+/** A children cursor names the Project, the anchor and the parent it was made for, `of` as its row's key, and the last child shown. */
 function encodeFamilyCursor(projectId: string, anchor: string, of: string, key: ChildKey): string {
   return encodeText(JSON.stringify(['family', projectId, anchor, of, key.at, key.sessionId, key.projectId]));
 }
@@ -138,7 +138,7 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
   // Two sessions of one family may share an id, each in its own Project: the nearest is meant.
   const of = request.of ?? sessionId, parent = [...held.values()].find((row) => row.session_id === of);
   if (parent === undefined) return 'of_not_in_family';
-  const from = request.cursor === undefined ? null : decodeFamilyCursor(request.cursor, scope.projectId, sessionId, of);
+  const from = request.cursor === undefined ? null : decodeFamilyCursor(request.cursor, scope.projectId, sessionId, keyOf(parent));
   if (request.cursor !== undefined && from === null) return 'invalid_cursor';
   const limit = Math.min(Math.max(1, Number.isSafeInteger(request.limit) ? request.limit! : FAMILY_PAGE_DEFAULT), FAMILY_PAGE_MAX);
 
@@ -169,7 +169,7 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
     chainEndRelation: chain.endRelation,
     of,
     children: shown.map((row): FamilyChild => ({ relation: row.relation, session: sessionOf(row) })),
-    cursor: more && last !== undefined ? encodeFamilyCursor(scope.projectId, sessionId, of, { at: last.at, sessionId: last.session_id, projectId: last.project_id }) : null,
+    cursor: more && last !== undefined ? encodeFamilyCursor(scope.projectId, sessionId, keyOf(parent), { at: last.at, sessionId: last.session_id, projectId: last.project_id }) : null,
     threads: threads === null ? null : {
       rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label === null || mask === null ? null : mask(row.label), at: row.at })),
       more: threads.length > FAMILY_THREADS_SHOWN,

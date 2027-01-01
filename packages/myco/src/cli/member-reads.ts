@@ -148,8 +148,8 @@ interface SessionSummary {
 
 interface SessionPage { sessions: SessionSummary[]; cursor: string | null }
 
-/** A family session by its label and id, with its Project where that is another one. */
-const sessionWords = (session: FamilySession): string => `${session.label} (${session.sessionId}${session.projectName === null ? '' : `, in ${session.projectName}`})`;
+/** A family session by its label and id, with its Project where that is another one. An older Deployment names none. */
+const sessionWords = (session: FamilySession): string => `${session.label} (${session.sessionId}${session.projectName ? `, in ${session.projectName}` : ''})`;
 
 /** The family's lines under a session's facts; none for a session with no relation and no sub-agent. */
 function familyLines(family: SessionFamily): string[] {

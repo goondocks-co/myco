@@ -114,6 +114,12 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     const orphan = await read('session', ['sess-orphan'], rig.fetch);
     expect(orphan.stdout).toMatch(/Family:\n {2}Started by: +a session you can’t see/);
     expect(orphan.stdout).not.toContain('sess-never-captured');
+    // A Deployment from before a family named Projects.
+    const unnamed: FetchLike = async (input, init) => {
+      const answer = await rig.fetch(input, init), text = (await answer.text()).replace(/\\*"projectName\\*":null,?/g, '');
+      return new Response(text, { status: answer.status, headers: { 'content-type': answer.headers.get('content-type') ?? 'application/json' } });
+    };
+    expect((await read('session', ['sess-worker'], unnamed)).stdout).toBe(worker.stdout);
     // A Deployment that does not answer the family still shows the session's facts.
     const noFamily: FetchLike = async (input, init) => (typeof init?.body === 'string' && init.body.includes('"collection":"family"')
       ? new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'Unknown collection' } }), { headers: { 'content-type': 'application/json' } })
