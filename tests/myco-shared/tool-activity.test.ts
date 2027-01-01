@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
 import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
+import { toolUses } from '@goondocks/myco-shared/activity/words';
 
 describe('whose call a tool call is', () => {
   it('knows Myco’s own however a harness spells it, with the operation it names', () => {
@@ -38,5 +39,10 @@ describe('whose call a tool call is', () => {
     const of = (name: string, input: unknown = {}) => recognise(name, input, declared);
     expect([of('mcp__post__message'), of('mcp__plugin_post_post__message'), of('front-desk-message', { do: 'send' }), of('message'), of('mcp__outpost__message')]).toEqual([
       { tool: 'post', action: 'message', operation: null }, { tool: 'post', action: 'message', operation: null }, { tool: 'desk', action: 'message', operation: 'send' }, null, null]);
+  });
+
+  it('tells every action in words, whatever a server calls its tool', () => {
+    const uses = toolUses(['hypha/message', 'hypha/constructor', 'gone/toString'].map((name) => ({ name, count: 1, failed: 0 })));
+    expect(uses.flatMap(({ actions }) => actions.map(({ words }) => typeof words))).toEqual(['string', 'string', 'string']);
   });
 });

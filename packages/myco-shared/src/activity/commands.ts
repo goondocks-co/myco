@@ -47,12 +47,11 @@ class CommandReader {
       if (word === null) return;
       if (next === null) {
         words.push(word);
-        const lead = words.slice(0, -3).every((each) => LEADS.has(each));
         if (word === '[[') testing = true;
         else if (word === ']]') testing = false;
         else if (word === 'esac' && words.length === 1 && cases > 0) { cases -= 1; pattern = false; words = []; }
         else if (pattern) words = [];
-        else if (word === 'in' && words.at(-3) === 'case' && lead) { cases += 1; pattern = true; words = []; }
+        else if (word === 'in' && words.at(-3) === 'case' && words.slice(0, -3).every((each) => LEADS.has(each))) { cases += 1; pattern = true; words = []; }
       }
       else if (next !== 'target') documents.push({ end: word, tabs: next === 'tabbed document', literal });
       word = null; next = null;
