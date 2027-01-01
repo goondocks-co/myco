@@ -95,6 +95,10 @@ the table's declaration, then place it in that order. The phase's before-write n
 `db/sessions/deletion-phases.ts`. Run retirement uses `RUN_RETIREMENT_ORDER` for its children. A trigger action lists
 all source tables whose migrated triggers write the declared table.
 
+A table whose rows name a Project and belong to no session or run says what removing the Project does to them, in
+`projectRemoval`: `deleted` (the removal deletes them, with nothing more to write), `ended` (the owner's own statement
+closes them in `db/storage/project-removal.ts`) or `{ kept: reason }`.
+
 Keep `session_turn_entries` before `session_turn_totals` because the entry deletion trigger writes the totals.
 
 Declare Project blob columns under the owning table's `objects`. Row holders drive the shared release checks

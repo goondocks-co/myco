@@ -35,11 +35,13 @@ export const SETTINGS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'project_capabilities', owner: 'db/settings', key: ['project_id', 'capability'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_settings', owner: 'db/settings', key: ['project_id', 'leaf'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {

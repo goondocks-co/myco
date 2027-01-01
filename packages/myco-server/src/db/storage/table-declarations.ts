@@ -35,6 +35,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     objects: [{ column: 'key', family: 'blob', held: 'none', reason: 'A candidate names the registration to check for release.' }],
     nature: 'local', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'restoreGeneration', effect: 'rename', modes: ['replacement', 'fork'] }] },
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -47,12 +48,14 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
       step: 'objectLifecycle', effect: 'clear', order: 3, statement: 'storage.resetUploadAuthorities',
       modes: ['replacement', 'fork'],
     }] },
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The upload reservation expires through the storage lifecycle.' }] },
   },
   {
     table: 'blobs', owner: 'db/storage', key: ['project_id', 'key'],
     nature: 'primary', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'restoreGeneration', effect: 'rename', modes: ['replacement', 'fork'] }] },
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -83,6 +86,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
       step: 'objectLifecycle', effect: 'clear', order: 6, statement: 'storage.resetObjectIntents',
       modes: ['replacement', 'fork'],
     }] },
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -105,26 +109,31 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
       { column: 'archive_key', family: 'blob', held: 'proof', sinceSchema: 75 },
       { column: 'receipt_key', family: 'blob', held: 'proof', sinceSchema: 75 },
     ],
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The prepared archive expires through the storage lifecycle.' }] },
   },
   {
     table: 'project_remotes', owner: 'db/storage', key: ['remote'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_repositories', owner: 'db/storage', key: ['project_id'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_repository_disconnects', owner: 'db/storage', key: ['project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'projects', owner: 'db/storage', key: ['project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'ended',
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -156,6 +165,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
       { parent: 'transcripts', join: { project_id: 'project_id', resource_id: 'transcript_id' }, where: { kind: 'transcript' }, tombstoneFilter: true },
       { parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { kind: 'event' }, tombstoneFilter: true },
     ],
+    projectRemoval: { kept: 'It belongs to sessions, and a Project goes only once it holds none.' },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'trigger', follows: ['transcripts', 'transcript_segments', 'blobs'] },
       { kind: 'withParent', parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { kind: 'event' }, write: 'eventRawResources' },
@@ -173,6 +183,7 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     table: 'storage_cleanup_omissions', owner: 'db/storage', key: ['project_id', 'resource_kind', 'resource_id'],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, where: { resource_kind: 'event' } }],
+    projectRemoval: { kept: 'It releases stored objects, which outlive the Project until they are freed.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'withParent', parent: 'events', join: { project_id: 'project_id', resource_id: 'event_id' }, write: 'eventOmissions', where: { resource_kind: 'event' } }] },
   },
   {

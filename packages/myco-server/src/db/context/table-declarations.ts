@@ -9,6 +9,7 @@ export const CONTEXT_TABLES: readonly TableDeclaration[] = [
       { parent: 'spore_injections', join: { project_id: 'project_id', receipt_id: 'id' } },
       { parent: 'sessions', join: { project_id: 'project_id', session_id: 'session_id' } },
     ],
+    projectRemoval: { kept: 'It belongs to sessions, and a Project goes only once it holds none.' },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'redact', columns: { title: null, content_hash: null, session_id: null, unavailable: 1 }, at: 'acceptance' },
       { kind: 'withParent', parent: 'spore_injections', join: { project_id: 'project_id', receipt_id: 'id' }, write: 'servedItemsOfReceipts' },

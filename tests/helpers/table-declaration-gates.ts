@@ -163,6 +163,23 @@ export async function assertHostedTableCoverage(
   }
 }
 
+/** Every table that names a Project, and belongs to no session or run, says what removing the Project does to its rows. */
+export function assertProjectRemoval(declarations: readonly TableDeclaration[], details: ReadonlyMap<string, TableDetails>) {
+  const deleted = new Set(declarations.filter(({ projectRemoval }) => projectRemoval === 'deleted').map(({ table }) => table));
+  for (const { table, scope, nature, derivation, projectRemoval } of declarations) {
+    const named = details.get(table)?.columns.some(({ name }) => name === 'project_id') === true;
+    if (projectRemoval !== undefined) {
+      if (!named) throw new Error(`${table} declares projectRemoval, but has no project_id column. Remove it.`);
+      if (typeof projectRemoval === 'object' && !projectRemoval.kept.trim()) throw new Error(`${table} keeps its rows when a Project is removed without saying why.`);
+      continue;
+    }
+    if (!named || scope.kind === 'session' || scope.kind === 'run') continue;
+    const followed = derivation?.inputs.find(input => deleted.has(input));
+    if (nature === 'derived' && followed === undefined) continue;
+    throw new Error(`${table} names a Project, but its declaration does not say what removing one does to its rows${followed === undefined ? '' : `, though ${followed}, which it follows, is deleted`}. Add projectRemoval: 'deleted', 'ended' or { kept: reason }.`);
+  }
+}
+
 export function assertSessionReferences(
   declarations: readonly TableDeclaration[], details: ReadonlyMap<string, TableDetails>, unresolved: ReadonlySet<string>,
 ) {

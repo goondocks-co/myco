@@ -135,6 +135,7 @@ export const DOCUMENTS_TABLES = [
     objects: [{ column: 'blob_key', family: 'blob', held: 'none', reason: 'Processing evidence identifies the input version and survives release of its bytes.' }],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'events', join: { project_id: 'project_id', event_id: 'event_id' } }],
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'trigger', follows: ['attachments', 'plans'] }] },
   },
   {

@@ -5,6 +5,7 @@ export const PLANS_TABLES: readonly TableDeclaration[] = [
     table: 'plan_contributors', owner: 'db/plans', key: ['project_id', 'plan_key', 'member_id'],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'plans', join: { project_id: 'project_id', plan_key: 'plan_key' } }],
+    projectRemoval: { kept: 'It belongs to sessions, and a Project goes only once it holds none.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'withParent', parent: 'plans', join: { project_id: 'project_id', plan_key: 'plan_key' }, write: 'contributorsOfPlans' }] },
   },
   {

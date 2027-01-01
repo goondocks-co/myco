@@ -20,6 +20,7 @@ export const TELEMETRY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'telemetry_requeue', owner: 'db/telemetry', key: ['key_id', 'project_id'],
     nature: 'local', scope: { kind: 'deployment' },
+    projectRemoval: { kept: 'It is work queued for a telemetry key, and goes as it is done.' },
     sessionDeletion: { kind: 'none' },
   },
   {

@@ -43,16 +43,19 @@ export const SEARCH_TABLES: readonly TableDeclaration[] = [
   {
     table: 'search_questions', owner: 'db/search/questions.ts', key: ['project_id', 'id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'search_checks', owner: 'db/search/questions.ts', key: ['project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'search_check_days', owner: 'db/search/questions.ts', key: ['project_id', 'day'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
 ];
