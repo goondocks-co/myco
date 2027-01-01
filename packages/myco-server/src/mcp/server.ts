@@ -1,6 +1,6 @@
 import { UNREADABLE_SECRETS_REFUSAL } from '../core/capture-mask.js';
 import { SecretOpenError } from '../core/secrets.js';
-import { projectExternal, externalFilter } from './external-projection.js';
+import { namesIdentity, projectExternal } from './external-projection.js';
 import { SERVER_INSTRUCTIONS, FIRST_MODERN_REVISION, servedMcpVersions } from '@goondocks/myco-shared/mcp-protocol';
 /**
  * The MCP protocol server for one request.
@@ -338,10 +338,10 @@ export async function callTool(ctx: ProtocolContext, name: string, args: unknown
   if (!isOperationHandler(handler, entry.authorization)) throw unknownTool(name);
   admitted?.({ tool, op, account: admittedAccount(decision, ctx.env, ctx.now, ctx.clock) });
   try {
-    if (externalFilter(kind, input)) return { tool, op, result: { ok: false, error: 'identity filters are not available' } };
+    if (kind === 'grant' && namesIdentity(input)) return { tool, op, result: { ok: false, error: 'identity filters are not available' } };
     const { [PROJECT_PIVOT]: _named, ...unnamed } = input;
     const result = await handler.invoke(decision, { env: ctx.env, input: unnamed, now: ctx.now }, ctx.clock);
-    return { tool, op, result: projectExternal(kind, result) };
+    return { tool, op, result: kind === 'grant' ? projectExternal(tool, op, result) : result };
   } catch (error) {
     if (error instanceof RunWriteExpired) throw new ToolError('tool_call_failed', error.message);
     if (error instanceof RunWorkOff) throw new ToolError('tool_call_failed', RUN_WORK_STOPPED);
