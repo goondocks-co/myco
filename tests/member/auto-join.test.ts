@@ -656,6 +656,40 @@ describe('a clone outside the folders the machine captures', () => {
     expect([counts, held()]).toEqual([[1, 1, 2], [1]]);
   });
 
+  it('asks about a repository by its remote once its folder is there without it', async () => {
+    const root = clone();
+    await start(root, 'sess-a');
+    await pass();
+    fs.rmSync(path.join(root, '.git'), { recursive: true });
+    await pass(later());
+    expect(uncaptured()).toMatchObject([{ label: 'widget', reason: 'folder_gone' }]);
+  });
+
+  it('sends nothing of one person’s where another signs in while the repository before it is looked at', async () => {
+    const other = await rig.otherMachine();
+    for (const [n, name] of ['one', 'two'].entries()) {
+      const root = repository(path.join(base, 'tasks', name), 'work', `https://github.com/acme/${name}.git`);
+      await start(root, `sess-${n}`);
+      fs.rmSync(root, { recursive: true });
+      rig.env.sqlite.run('INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,?,1)', [`github.com/acme/${name}`, 'proj_1']);
+    }
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: Date.now(), updatedAt: Date.now() }, { mycoHome });
+    let looked = 0;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (String(input).endsWith('/members/projects/by-remote') && ++looked === 1) {
+        signIn(other.token, other.tokenId, 'mem_machine_2');
+        return Response.json({ error: 'unauthorized' }, { status: 401 });
+      }
+      return rig.fetch(input, init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    expect([looked > 0, sessions(), held()]).toEqual([true, [], [1, 1]]);
+    await pass(later());
+    expect([sessions(), held()]).toEqual([[0, 1].map((n) => ({ id: `sess-${n}`, project: 'proj_1' })), []]);
+  });
+
   it('withdraws what was asked about a folder once another repository is in it', async () => {
     const root = clone();
     await start(root, 'sess-a');

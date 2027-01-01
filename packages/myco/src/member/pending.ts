@@ -527,8 +527,9 @@ export interface HeldJoin {
   /** Its repository is not in its folder now, and the remote noted with it still tells its Project. */
   away: boolean;
   from?: HeldFrom;
-  /** The sessions held here that the login in use may send. */
+  /** The sessions held here that the login in use may send, which is `memberId`'s. */
   sessions: string[];
+  memberId?: string;
 }
 
 /** The remote of the one repository held capture came from; null where there is none, or more than one. */
@@ -570,7 +571,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const spool = heldSpool(dir, meta.serverUrl, opts.mycoHome);
           if (sessionsIn(spool).length === 0) return;
           waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: away ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < AWAY_LOOK_MS
-            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, away, connected, before, from: meta.from, sessions: [...heldSessions(meta, spool).keys()] });
+            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, away, connected, before, from: meta.from, sessions: [...heldSessions(meta, spool).keys()], memberId: login?.memberId });
         });
       } catch (error) { reportUnavailable('held capture', dir, error); }
     }

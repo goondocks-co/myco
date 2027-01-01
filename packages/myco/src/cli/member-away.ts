@@ -129,6 +129,7 @@ async function awayRepositories(mycoHome: string, now: number, err: (line: strin
   for (const held of listHeldJoins({ mycoHome, now })) {
     const membership = readDeploymentMembership(held.serverUrl, mycoHome);
     if (!held.away || held.sessions.length === 0 || membership === null) continue;
+    if (held.memberId !== membership.memberId) { unread = true; continue; }
     const standing = await isolateRepository(held.root, err, async () => standingOf(held, membership.memberId, mycoHome));
     if (standing === undefined || standing.left === 'busy') { unread = true; continue; }
     if (standing.left !== 'ready' || !standing.asked || (standing.connectTo ?? '') !== '') continue;

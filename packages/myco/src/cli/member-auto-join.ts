@@ -55,6 +55,7 @@ import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, rea
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
 import { waitsForAnother } from '../member/session-owner.js';
+import { pathIsAbsent } from '../member/store.js';
 import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refreshJoinSettings, REQUEST_TIMEOUT_MS, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
 import { deliverAway, reportAway } from './member-away.js';
 import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
@@ -443,7 +444,10 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
         try {
           const state = readAutoJoinState(candidate.rootKey, mycoHome, candidate.serverUrl);
           if (state === null || !needsReportMaintenance(state)) return;
-          const withdrawal = uncapturedWithdrawal(state, mycoHome);
+          // The folder is there and its repository is not: what is held is asked about by its remote.
+          const emptied = (of: AutoJoinState) => pathIsAbsent(path.join(of.root, '.git')) && withAway(of, mycoHome, () => true) === true;
+          const withdrawalOf = (of: AutoJoinState) => uncapturedWithdrawal(of, mycoHome) ?? (emptied(of) ? 'withdrawn' : null);
+          const withdrawal = withdrawalOf(state);
           if (withdrawal === null) {
             if (state.outcome !== 'joined' && exists && state.root === candidate.root) await joinRepository(state.root, membership, { ...run, idle: true });
             return;
@@ -451,14 +455,14 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
           // It is listed for the person it was asked of, and only as them can it be withdrawn.
           if (waitsForAnother(state.memberId, membership)) return;
           // It was never told of, and says when what is held is tried again.
-          if (!exists && state.reportedAt === undefined && withAway(state, mycoHome, () => true) === true) return;
+          if ((!exists || emptied(state)) && state.reportedAt === undefined && withAway(state, mycoHome, () => true) === true) return;
           if (exists && state.originReportPending) {
             const binding = readRegistryEntryResult(state.root, mycoHome);
             if (binding.status === 'present') await deliverAutoJoin(binding.entry, run);
           }
           const opened = await openJoinRequests(membership, run);
           const current = readAutoJoinState(candidate.rootKey, mycoHome, candidate.serverUrl);
-          if (current === null || current.root !== state.root || uncapturedWithdrawal(current, mycoHome) !== withdrawal) return;
+          if (current === null || current.root !== state.root || withdrawalOf(current) !== withdrawal) return;
           const refusal = opened.ok ? (await withdrawReport(opened.value, current.rootKey, withdrawal))?.message ?? null : opened.error.message;
           if (withdrawal === 'withdrawn') {
             if (refusal === null) {
@@ -611,6 +615,8 @@ async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null,
 /** Try what is held for a repository that is not in its folder now, unless it rests or waits for a Deployment that could not answer. */
 async function tryAway(join: WaitingJoin, held: HeldJoin, login: DeploymentMembership, run: AttemptRun, err: (line: string) => void): ReturnType<typeof tryWaiting> {
   const { mycoHome, now } = run;
+  // It was listed for who was signed in then: the next look lists what this person may send.
+  if (held.memberId !== login.memberId) return 'busy';
   // All of it is another member's, and waits for them: that nobody asks now says nothing of their time for it.
   if (held.sessions.length === 0) return 'left';
   const state = readAutoJoinState(join.rootKey, mycoHome, join.serverUrl);
