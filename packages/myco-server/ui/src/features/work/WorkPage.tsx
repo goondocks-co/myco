@@ -6,7 +6,7 @@ import { PageHeader } from '../admin/AdminFrame';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button, Card, Disclosure, EmptyState, ErrorState, FilterBar, ReadState, ReadUnavailable, ShowMore, Skeleton, useFilterParams, useQueryDraft, type FilterDefinition,
+  Button, Card, Disclosure, EmptyState, ErrorState, FilterBar, ReadKept, ReadState, ReadUnavailable, ShowMore, Skeleton, useFilterParams, useQueryDraft, type FilterDefinition,
 } from '../../design';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useNow } from '../../hooks/use-today';
@@ -434,6 +434,7 @@ function SporeEvidence({ summary, answer, projectId, bounds, window, matches }: 
           ))}
         </p>
       )}
+      {!failed && spores.isError && <ReadKept failed="refresh" label="the spores it wrote" onRetry={() => { void spores.refetch(); }} />}
       {failed
         ? <ReadUnavailable label="the spores it wrote" onRetry={() => { void spores.refetch(); }} />
         : <EvidenceLines label="Spores it wrote" lines={lines} more={Math.max(0, summary.spores - lines.length)} />}
@@ -468,9 +469,11 @@ function TitleEvidence({ summary, projectId, window, now, matches }: EvidencePro
   });
   if (reads.some((read) => read.isPending) && lines.length === 0) return <Skeleton className="h-s12 w-full rounded-control" />;
   const failed = reads.filter((read) => read.isError && read.data === undefined);
+  const kept = reads.filter((read) => read.isError && read.data !== undefined);
   return (
     <div className="flex flex-col gap-s3">
       {failed.length > 0 && <ReadUnavailable label={failed.length === titled.length ? 'the sessions it titled' : 'some of the sessions it titled'} onRetry={() => { for (const read of failed) void read.refetch(); }} />}
+      {kept.length > 0 && <ReadKept failed="refresh" label="the sessions it titled" onRetry={() => { for (const read of kept) void read.refetch(); }} />}
       <EvidenceLines label="Sessions it titled" lines={lines} more={Math.max(0, summary.sessions - lines.length)} />
       <OnwardLink to={sessionsOf(projectId, window)}>See {WINDOW_WORDS[window].noun === 'today' ? 'today’s' : 'this week’s'} sessions</OnwardLink>
     </div>
