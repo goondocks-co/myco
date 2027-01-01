@@ -1,37 +1,9 @@
+import type { Me, Permission, ScopedPermission } from '../lib/wire';
 import { useMutation, useQuery, useQueryClient, type UseMutationOptions } from '@tanstack/react-query';
 import { ApiError, fetchJson, SignedOutError } from '../lib/api';
 import { ME_KEY } from '../lib/query-client';
 import { live } from '../lib/live';
 import { unlessUpdating } from '../lib/update-wait';
-
-/** `GET /auth/me`: the signed-in account and the member it is linked to, or null. A 401 is the signed-out state. */
-export interface Me {
-  sub: string;
-  login: string;
-  owner: boolean;
-  member: { id: string; label: string | null; role: 'admin' | 'member' } | null;
-  /** What the server reads for this viewer: their role and Projects, as one digest. Null without a member. */
-  viewerScope: string | null;
-  membership: { state: 'active' | 'inactive' | 'unlinked' | 'unclaimed'; reason: string | null };
-  permissions: DashboardPermissions;
-}
-
-export interface DashboardPermissions {
-  runners: Permission;
-  settings: Permission;
-  keys: Permission;
-  people: Permission;
-  roles: Permission;
-  projects: Permission;
-  backups: Permission;
-  machines: ScopedPermission<'all' | 'own' | 'none'>;
-  machineSettings: ScopedPermission<'all' | 'own' | 'none'>;
-  runsCancel: ScopedPermission<'all' | 'own' | 'none'>;
-  raw: ScopedPermission<'own' | 'none'>;
-}
-
-interface Permission { allowed: boolean; reason: string | null }
-interface ScopedPermission<Scope extends string> { scope: Scope; reason: string | null }
 
 /** The Deployment's permission projection decides whether an action is offered. */
 export function permissionOf(me: Me | undefined, key: 'runners' | 'settings' | 'keys' | 'people' | 'roles' | 'projects' | 'backups'): Permission {

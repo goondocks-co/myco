@@ -155,7 +155,7 @@ const locatorOf = (at: PageLocator) => ({ generation: at.generation, owner: at.o
 export function promptRow(record: DocRecord, at: PageLocator) {
   const display = record.envelope === undefined && typeof record.text === 'string' && record.bodies?.text === undefined ? promptEnvelope(record.text) : null;
   return {
-    promptId: record.id, text: display?.text ?? str(record.text), envelope: record.envelope ?? display?.envelope ?? null,
+    promptId: record.id, text: display?.text ?? str(record.text), envelope: (record.envelope ?? display?.envelope ?? null) as { name: string; attributes: string } | null,
     blobKey: record.bodies?.text?.digest ?? null, origin: str(record.origin) ?? 'user',
     originSessionId: str(record.origin_session_id),
     through: record.through ?? null,

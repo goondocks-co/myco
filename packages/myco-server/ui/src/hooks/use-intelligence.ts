@@ -1,41 +1,9 @@
+import type { SporesResponse } from '../features/knowledge/wire';
 import { useMemo } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { fetchJson } from '../lib/api';
 import { live } from '../lib/live';
 import { retryPages } from './retry-pages';
-
-export interface SporeRow {
-  id: string;
-  agentId: string;
-  sessionId: string | null;
-  sourceCreatedAt?: number | null;
-  observationType: string;
-  status: string;
-  content: string;
-  /** The one line written for agents, when the writer gave one. */
-  agentLine?: string | null;
-  context: string | null;
-  importance: number;
-  filePath: string | null;
-  tags: string | null;
-  contentHash: string | null;
-  properties: string | null;
-  createdAt: number;
-  updatedAt: number | null;
-  erasedAt?: number | null;
-  embedded: number;
-}
-
-export interface SporesResponse {
-  spores: SporeRow[];
-  /** Continues after this page's last spore; null when none follows. */
-  cursor: string | null;
-  hasMore: boolean;
-  /** How many spores the filters match, from the counts Myco keeps; absent while it is still counting older spores. */
-  total?: number;
-  counting?: 'building';
-  maxPage: number;
-}
 
 const seg = (value: string) => encodeURIComponent(value);
 const project = (projectId: string) => `/api/projects/${seg(projectId)}`;

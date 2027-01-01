@@ -7,16 +7,6 @@ export type { PackageTagMapping, ReleaseCheck, ReleaseProvenanceRow } from '../f
 
 export type ReleaseProvenanceWrite = Pick<ReleaseProvenanceRow, 'enabled' | 'productionRefs' | 'integrationRefs' | 'packageMap' | 'includeUnknown' | 'maxLookups' | 'revision'>;
 
-/** A record's release state as the server presents it on every surface. */
-export interface ReleaseStatus {
-  state: string;
-  confidence: string;
-  ref: string | null;
-  reason: string | null;
-  checkedAt: number;
-  latestCheck: { status: string; failure: string | null; finishedAt: number } | null;
-}
-
 const key = (projectId: string) => ['release-provenance', projectId];
 const path = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/release-provenance`;
 

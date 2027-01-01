@@ -3,7 +3,7 @@ import { REMOVAL_COUNT_MAX, type ProjectRemovalStanding } from '@goondocks/myco-
 import { ConfirmDialog, Link } from '../../../design';
 import { refusalText } from '../../../hooks/use-access';
 import { useProjectActions, useProjectRemoval } from '../../../hooks/use-projects';
-import type { ProjectSummary } from '../../../lib/api';
+import type { ProjectSummary } from '../../../lib/wire';
 import { KNOWLEDGE_SUFFIX, projectPath, SESSIONS_SUFFIX, WORK_SUFFIX } from '../../../routes/nav';
 import { count } from '../../today/words';
 

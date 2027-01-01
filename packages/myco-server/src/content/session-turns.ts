@@ -75,7 +75,9 @@ interface AttachmentRow {
   createdAt: number; orderedAt: number;
 }
 interface PromptAnswer {
-  id: string; createdAt: number; outcome: string; contextChars: number; parts: unknown[]; skipped: string[]; failures: unknown[];
+  id: string; createdAt: number; outcome: string; contextChars: number;
+  /** As `core/recall.ts` records them. */
+  parts: { kind: string; sporeCount?: number; planCount?: number }[]; skipped: string[]; failures: { contributor: string; error: string; operation?: string }[];
   selection: Record<string, number>;
 }
 export interface DocumentTurnDetail extends SkippedRecords {
@@ -195,8 +197,8 @@ async function hookRecords(db: RelationalStore, scope: ProjectKey, sessionId: st
     })),
     answers: grouped(answers, (r): PromptAnswer => ({
       id: String(r.id), createdAt: Number(r.created_at), outcome: String(r.outcome), contextChars: Number(r.context_chars),
-      parts: JSON.parse(String(r.parts)) as unknown[], skipped: JSON.parse(String(r.skipped)) as string[],
-      failures: JSON.parse(String(r.failures)) as unknown[], selection: JSON.parse(String(r.selection)) as Record<string, number>,
+      parts: JSON.parse(String(r.parts)) as PromptAnswer['parts'], skipped: JSON.parse(String(r.skipped)) as string[],
+      failures: JSON.parse(String(r.failures)) as PromptAnswer['failures'], selection: JSON.parse(String(r.selection)) as Record<string, number>,
     })),
     injection,
   };
@@ -396,8 +398,8 @@ async function hookCollection(db: RelationalStore, scope: ProjectKey, sessionId:
       mediaType: String(r.media_type), byteSize: Number(r.byte_size), description: (r.description as string | null) ?? null,
       createdAt: Number(r.created_at), orderedAt: Number(r.created_at) }))
     : shown.map((r) => ({ id: String(r.id), createdAt: Number(r.created_at), outcome: String(r.outcome), contextChars: Number(r.context_chars),
-      parts: JSON.parse(String(r.parts)) as unknown[], skipped: JSON.parse(String(r.skipped)) as string[],
-      failures: JSON.parse(String(r.failures)) as unknown[], selection: JSON.parse(String(r.selection)) as Record<string, number> }));
+      parts: JSON.parse(String(r.parts)) as PromptAnswer['parts'], skipped: JSON.parse(String(r.skipped)) as string[],
+      failures: JSON.parse(String(r.failures)) as PromptAnswer['failures'], selection: JSON.parse(String(r.selection)) as Record<string, number> }));
   return { rows, cursor: next };
 }
 

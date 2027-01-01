@@ -6,7 +6,7 @@ import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 
-export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
+export type { CaptureRow, MachineHarnessHealth } from '../../lib/wire';
 
 /**
  * The shapes Today reads off the wire: `/api/work`,

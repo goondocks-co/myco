@@ -1,5 +1,6 @@
+import type { CanopyMapRow } from './wire';
 import { ActionLink, Card, Markdown, Skeleton } from '../../design';
-import { useCanopyMap, type CanopyMapRow } from '../../hooks/use-canopy-map';
+import { useCanopyMap } from '../../hooks/use-canopy-map';
 import { projectPath } from '../../routes/nav';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { taskWords } from '@goondocks/myco-shared/task-words';

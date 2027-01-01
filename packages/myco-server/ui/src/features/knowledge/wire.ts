@@ -153,3 +153,44 @@ export interface ProjectPlanPage {
   readonly cursor: string | null;
   readonly hasMore: boolean;
 }
+
+/** The Project's repository map as the Deployment stores it: the rendered markdown and the commit it was read from. */
+export interface CanopyMapRow {
+  revision: string;
+  content: string;
+  repository: { url: string; branch: string; commit: string };
+  sourceRunId: string;
+  generatedAt: number;
+}
+
+export interface SporeRow {
+  id: string;
+  agentId: string;
+  sessionId: string | null;
+  sourceCreatedAt?: number | null;
+  observationType: string;
+  status: string;
+  content: string;
+  /** The one line written for agents, when the writer gave one. */
+  agentLine?: string | null;
+  context: string | null;
+  importance: number;
+  filePath: string | null;
+  tags: string | null;
+  contentHash: string | null;
+  properties: string | null;
+  createdAt: number;
+  updatedAt: number | null;
+  erasedAt?: number | null;
+}
+
+export interface SporesResponse {
+  spores: SporeRow[];
+  /** Continues after this page's last spore; null when none follows. */
+  cursor: string | null;
+  hasMore: boolean;
+  /** How many spores the filters match, from the counts Myco keeps; absent while it is still counting older spores. */
+  total?: number;
+  counting?: 'building';
+  maxPage: number;
+}

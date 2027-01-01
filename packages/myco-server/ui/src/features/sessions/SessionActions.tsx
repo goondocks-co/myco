@@ -5,9 +5,8 @@ import { CircleStop, PenLine, Trash2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ConfirmDialog, Link, MoreMenu, type MoreMenuItem } from '../../design';
 import { useRunDetail } from '../../hooks/use-work';
-import {
-  TITLING_OUTCOME_TEXT, TITLING_WATCH_MS, useEndSession, useTitleSession, type SessionRow,
-} from '../../hooks/use-sessions';
+import { TITLING_OUTCOME_TEXT, TITLING_WATCH_MS, useEndSession, useTitleSession } from '../../hooks/use-sessions';
+import type { SessionRow } from './wire';
 import { sessionHeadingText } from '../../lib/session-text';
 import { quickJobsHoldText } from '../../lib/quick-jobs-hold';
 import { runPath } from '../../routes/nav';

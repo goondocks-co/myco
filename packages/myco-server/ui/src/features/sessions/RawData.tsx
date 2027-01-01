@@ -1,9 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ActionLink, Disclosure, ErrorState, ExternalLink, FactRow, FactsPanel, LoadingState, ShowMore } from '../../design';
-import {
-  blobUrl, processedBodyUrl, PROMPT_ORIGINS, RENDERABLE_IMAGE_TYPES, useSessionChildren, useTranscript, useTranscriptPieces, useTurns,
-  SESSION_ANSWER_KIND_PREFIX, type AttachmentRow, type ContextInjectionRow, type TranscriptRecord, type TurnRow,
-} from '../../hooks/use-sessions';
+import { blobUrl, processedBodyUrl, PROMPT_ORIGINS, RENDERABLE_IMAGE_TYPES, useSessionChildren, useTranscript, useTranscriptPieces, useTurns, SESSION_ANSWER_KIND_PREFIX } from '../../hooks/use-sessions';
+import type { AttachmentRow, ContextInjectionRow, TranscriptRecord, TurnRow } from './wire';
 import { formatBytes } from '../../lib/format';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../hooks/use-me';

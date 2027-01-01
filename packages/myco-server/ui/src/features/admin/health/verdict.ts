@@ -15,7 +15,7 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { runPath, STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
 import { budgetCountWords } from '../agents/WhenItWorks';
-import type { StatusResponse } from '../../../lib/api';
+import type { StatusResponse } from '../../../lib/wire';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import type { HealthLine, Signal, SignalKind, SignalsAnswer } from '@goondocks/myco-shared/signals';
 import type { WorkNowAnswer } from '../../now/wire';

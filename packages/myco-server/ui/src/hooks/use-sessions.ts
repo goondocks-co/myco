@@ -1,59 +1,14 @@
-import type { PlanStatus, UnknownWord } from '@goondocks/myco-shared/member-protocol';
-import type { ReleaseStatus } from './use-release-provenance';
+import type { PlanStatus } from '@goondocks/myco-shared/member-protocol';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
-import type { SessionDeletionOffer } from '@goondocks/myco-shared/session-deletion';
-import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
+import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import { ApiError, fetchJson, fetchText, postJson } from '../lib/api';
-import { usePaged, type Page } from './use-paged';
-import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
+import { usePaged } from './use-paged';
+import type { DocumentPage, PlanRow, RecordLocator, SessionArtifact, SessionCommits, SessionFilesPage, SessionListPage, SessionListRow, SessionResponse, ToolCallRow, TranscriptRecord, TranscriptResponse, TurnDetail, TurnRow, UntitledReason } from '../features/sessions/wire';
 import { live } from '../lib/live';
 import { queueChanged } from './use-live';
 import { quickJobsHoldText } from '../lib/quick-jobs-hold';
 import { retryPages } from './retry-pages';
-
-export interface SessionRow {
-  sessionId: string;
-  machineId: string | null;
-  createdByTokenId: string;
-  firstReceivedAt: number;
-  lastReceivedAt: number;
-  /** The session's last recorded activity: when its newest event happened, bounded by its receipt. */
-  lastActiveAt: number;
-  /** Committed document changes after capture was received; absent on older Deployments. */
-  publishedRevision?: number;
-  replyUnfinished?: boolean;
-  agent: string | null;
-  branch: string | null;
-  startedAt: number | null;
-  endedAt: number | null;
-  /** When the session stops being live unless it sends more: the server's idle close past its last receipt. Null when it is not live. */
-  liveUntil: number | null;
-  /** The member whose End session applied the standing end; null for an end the agent or an import applied. */
-  endedBy: string | null;
-  endedByLabel: string | null;
-  originPath: string | null;
-  /** The session that started this one, by its own start: a live session its reader may be told of, in whichever Project, or the marker. */
-  startedBy: RelatedSession | null;
-  /** The session this one continues under a new id, the same way, and the continuation's recorded reason. */
-  continues: RelatedSession | null;
-  parentReason: string | null;
-  memberId: string | null;
-  memberLabel: string | null;
-  runtimeLabel: string | null;
-  runtimeKind: string | null;
-  /** Written on the server once the session ended and a model looked at it; null until then. */
-  title: string | null;
-  summary: string | null;
-  titledAt: number | null;
-  /** What a list or a header shows: the title, else the opening line of the first prompt, else the agent, else the id. */
-  label: string;
-}
-
-export type SessionCounts = SessionEvidence['counts'];
-
-/** Why an ended session has no title yet; the server's reason, in its own vocabulary. */
-export type UntitledReason = 'capture_pending' | 'capture_unsupported' | 'capture_stopped' | 'no_material' | 'in_progress' | 'queued' | 'stopped' | 'imported' | 'waiting';
 
 /** Each untitled reason in the reader's words. */
 const UNTITLED_REASON_TEXT: Record<UntitledReason, string> = {
@@ -76,168 +31,7 @@ export function untitledWords({ untitled, titleWait, titleHold }: Pick<SessionRe
   return `${untitled === 'waiting' ? 'Untitled for now' : UNTITLED_REASON_TEXT[untitled]}. ${wait}`;
 }
 
-export interface SessionResponse extends SessionEvidence {
-  learningAgedOutAt?: number | null;
-  session: SessionRow;
-  setAside?: Record<string, number>;
-  /** Why the ended session has no title; null when it has one or is still open. */
-  untitled?: UntitledReason | null;
-  /** What its title waits for, where something holds it; `titleHold` where who answers titles is what can't. */
-  titleWait?: string | null;
-  titleHold?: QuickJobsHold | null;
-  /** What its turns with no summary wait for, where something holds them. */
-  summariesWait?: string | null;
-  counts: SessionCounts;
-  /** How many files the agent's editing tools changed. */
-  metrics?: { tools: ToolUsage[]; durationMs?: number | null };
-  turnContexts?: Record<string, { subagents: number }>;
-  /** Whether the session's work is released, or null when it has no release state. */
-  release?: ReleaseStatus | null;
-  /** What came of the session: the runs that read it or wrote from it, and the spores written from it. */
-  outcome: SessionOutcome;
-  /** Whether the reader may delete it and what that takes, or that an admin must; null where no part of it is theirs. */
-  deletion: SessionDeletionOffer;
-  /** How to pick the session up again in its agent: `line` is what to paste, the folder entered first. Null when its agent can't resume it. */
-  resume?: ResumeCommand | null;
-  projectId: string;
-}
-
-export interface PromptRow {
-  promptId: string;
-  text: string | null;
-  envelope?: { name: string; attributes: string } | null;
-  blobKey: string | null;
-  origin: string;
-  promptKind: string | null;
-  parentPromptId: string | null;
-  threadLabel: string | null;
-  createdAt: number;
-  orderedAt: number;
-}
-
-export interface ToolCallRow {
-  nested?: boolean;
-  toolCallId: string;
-  promptId: string | null;
-  toolName: string;
-  mycoTool: string | null;
-  mycoOp: string | null;
-  /** What it did with declared tools, as `<tool>/<action>`. */
-  actions?: string[];
-  /** Whether it did more than that: its failure may not be theirs. */
-  shared?: boolean;
-  inputPreview: string | null;
-  inputBytes: number | null;
-  inputTruncated: boolean;
-  inputBlobKey: string | null;
-  locator?: RecordLocator;
-  outputPreview: string | null;
-  outputBlobKey: string | null;
-  success: boolean;
-  outcome: 'failed' | 'no_result' | 'succeeded';
-  errorMessage: string | null;
-  durationMs: number | null;
-  filesAffected: string | null;
-  createdAt: number;
-  orderedAt: number;
-}
-
-export interface ResponseRow {
-  responseId: string;
-  promptId: string | null;
-  text: string | null;
-  blobKey: string | null;
-  locator?: RecordLocator;
-  createdAt: number;
-  orderedAt: number;
-}
-
-/** A captured plan. `promptId` names the turn that produced it; `progress` is `checked/total` over its task list or `N/A`; `updatedBy` is the member behind its last status change, null when a capture wrote last. */
-export interface PlanRow {
-  planKey: string;
-  promptId: string | null;
-  title: string | null;
-  status: string;
-  content: string | null;
-  blobKey: string | null;
-  /** The file or the tag the plan came from, as the capture named it. */
-  originPath: string | null;
-  /** `checked/total`, `N/A` with no task list, or null while Myco is still counting it. */
-  progress: string | null;
-  updatedBy: string | null;
-  createdAt: number;
-  updatedAt: number;
-  orderedAt: number;
-}
-
-/** A plan as a session's plans tab lists it: its metadata and progress, oldest edit first; its body is on the plan's page. */
-export interface SessionPlanRow {
-  planKey: string;
-  promptId: string | null;
-  title: string | null;
-  status: string;
-  originPath: string | null;
-  preview: string | null;
-  progress: string | null;
-  updatedAt: number;
-  orderedAt: number;
-}
-
-/** The fields a plan card renders. Every plan surface carries these; the session ordering is the session timeline's alone. */
-export type PlanCardRow = Omit<PlanRow, 'orderedAt'>;
-
-export interface AttachmentRow {
-  attachmentId: string;
-  /** The prompt the attachment accompanies, when the capture named one. */
-  promptId: string | null;
-  blobKey: string;
-  mediaType: string;
-  byteSize: number;
-  description: string | null;
-  createdAt: number;
-  orderedAt: number;
-}
-
-export interface TranscriptSegment { baseOffset: number; length: number; blobKey: string; createdAt: number }
-
-export interface TranscriptRecord {
-  transcriptId: string;
-  sessionId: string;
-  machineId: string;
-  agent: string | null;
-  originPath: string | null;
-  size: number;
-  segmentCount: number;
-  firstReceivedAt: number;
-  lastReceivedAt: number;
-  /** The session's own transcript, or a subagent's beside it. */
-  role: string;
-  /** How far the server has read it, and what its format could carry. */
-  parsedOffset: number;
-  parsedAt: number | null;
-  fidelity: string | null;
-  replyUnfinished?: boolean;
-  parseError: string | null;
-  parseFailedAt: number | null;
-  parseWarning?: { branch: string; offset: number };
-  /** The records this transcript's reads set aside, by reason. */
-  setAside?: Record<string, number>;
-  segments: TranscriptSegment[];
-  segmentsCursor: string | null;
-}
-
-export interface TranscriptResponse {
-  /** The session's own transcript. */
-  transcript: TranscriptRecord | null;
-  /** Every transcript the session holds, the primary first; a subagent adds one beside it. */
-  transcripts: TranscriptRecord[];
-  segments: TranscriptSegment[];
-  cursor: string | null;
-}
-
 export type SessionChild = 'unplaced' | 'unplaced-records' | 'plans' | 'attachments' | 'context-injections';
-/** A record of what Myco served the session as a whole; see the Deployment's `read/catalog/children.ts`. */
-export interface ContextInjectionRow { key: string; kind: string; createdAt: number; orderedAt: number; delivery: 'unnamed_prompt' | 'not_delivered' | null }
 
 /** The prefix of an answer no named prompt received, in a session's context records. */
 export const SESSION_ANSWER_KIND_PREFIX = 'context:';
@@ -245,136 +39,6 @@ export const SESSION_ANSWER_KIND_PREFIX = 'context:';
 /** The origins a prompt can carry on the wire. A person's own prompts are `user`; the rest are what a runtime injected around them. */
 export const PROMPT_ORIGINS = ['user', 'system', 'agent_dispatch', 'hook_injected', 'unknown'] as const;
 export type PromptOrigin = (typeof PROMPT_ORIGINS)[number];
-
-/** One top-level prompt of a session and counts of what followed it; the list the timeline renders collapsed. */
-export interface TurnRow {
-  promptId: string;
-  origin: string;
-  promptKind: string | null;
-  threadLabel: string | null;
-  /** The opening of the inline text; null when the text spilled to a blob. */
-  preview: string | null;
-  textChars: number | null;
-  blobKey: string | null;
-  createdAt: number;
-  toolCallCount: number;
-  responseCount: number;
-  childCount: number;
-  planCount: number;
-  attachmentCount: number;
-  /** What the turn's card says happened; null until the turn has a card. */
-  headline: string | null;
-  signal: TurnSignal | null;
-  marks: TurnMarks | null;
-  /** Calls that failed or left no result. */
-  failedTools: number;
-  mycoCalls: number;
-  /** How often the turn used each declared tool, by the tool's id. */
-  toolsUsed?: Record<string, number>;
-  /** Null until this session's document catches up: only `toolCallCount` is known then. */
-  toolRollup: ToolRollup | null;
-  /** What a turn no person typed was, then its substance, in the server's words; null for a person's turn. */
-  lead: string | null;
-  /** The plugin whose tool brought the prompt, and who wrote it there; `from` is null for the session's own person. */
-  through?: { plugin: string; from: string | null } | null;
-}
-
-export type TurnSignal = 'high' | 'low' | 'none';
-
-/** Which parts of the turn's card hold anything. */
-export interface TurnMarks {
-  decisions: boolean;
-  rejected: boolean;
-  errors: boolean;
-  corrections: boolean;
-  openQuestions: boolean;
-}
-
-/** A turn's tool calls counted whole, however long the turn. */
-export interface ToolRollup {
-  /** The top tools by count, then one `other`. */
-  tools: Array<{ name: string; count: number }>;
-  myco: Array<{ name: string; count: number; failed: number }>;
-  /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`. */
-  actions?: Array<{ name: string; count: number; failed: number }>;
-  /** How many calls of each tool the harness names were an action of a declared tool, Myco's own included. */
-  told?: Record<string, number>;
-  firstError: string | null;
-  filesEdited: number;
-  lastRecordAt: number | null;
-}
-
-export interface TurnPrompt {
-  claim?: string | null;
-  envelope?: { name: string; attributes: string } | null;
-  /** As `TurnRow.through`, with what the message answers. */
-  through?: { plugin: string; from: string | null; question?: string } | null;
-  promptId: string;
-  origin: string;
-  promptKind: string | null;
-  parentPromptId: string | null;
-  threadLabel: string | null;
-  text: string | null;
-  blobKey: string | null;
-  locator?: RecordLocator;
-  createdAt: number;
-}
-
-export interface TurnChild {
-  prompt: TurnPrompt;
-  responses: ResponseRow[];
-  toolCallCount: number;
-  responsesCursor?: string | null;
-  body?: TurnDetail;
-  childCount?: number;
-}
-
-/** One observation Myco added to a prompt. */
-export interface InjectedSpore {
-  id: string;
-  observationType: string;
-  preview: string;
-}
-
-/** What Myco added to a prompt: the observations it served, and when. */
-export interface TurnInjection {
-  sporeIds: string[];
-  createdAt: number;
-  spores: InjectedSpore[];
-  planIds?: string[];
-  plans?: Array<{ planKey: string; title: string | null }>;
-}
-
-interface SkippedRecords {
-  skippedRecords?: (UnknownWord & { owner: string; page: number; position: number })[];
-}
-
-export type DocumentPage<T> = Page<T> & SkippedRecords;
-
-/** One turn's body; its tool calls are read on their own when opened. */
-export interface TurnDetail extends SkippedRecords {
-  cardPartial?: boolean;
-  /** The turn's card as written, or null until it has one. */
-  card: string | null;
-  /** All the turn's calls, and how many of them the failures, files and Myco lists cover. */
-  toolCounts: { total: number; shown: number };
-  prompt: TurnPrompt;
-  responses: ResponseRow[];
-  attachments: AttachmentRow[];
-  /** The plans this turn produced. */
-  plans: PlanRow[];
-  /** The observations Myco added to this prompt, or null when it added none. */
-  injection: TurnInjection | null;
-  children: TurnChild[];
-  metrics?: { tools: ToolUsage[]; durationMs: number | null };
-  /** The prompt's tool calls in brief: counts by tool, failures, files edited and Myco calls. */
-  tools?: ToolSummary;
-  context?: { subagents: number };
-  answers?: PromptAnswer[];
-  cursors?: Record<TurnCollection, string | null>;
-}
-
-export type TurnCollection = 'responses' | 'attachments' | 'plans' | 'children' | 'answers';
 
 /** The image types the blob route serves with their stored type; anything else is served as a download and cannot render inline. */
 export const RENDERABLE_IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -386,8 +50,6 @@ const RAW_READ_CACHE_VERSION = 71;
 export const blobUrl = (projectId: string, key: string) => `${project(projectId)}/blobs/${seg(key)}?raw=${RAW_READ_CACHE_VERSION}`;
 
 export type ProcessedBodyKind = 'prompt' | 'response' | 'plan' | 'tool-input' | 'tool-output' | 'attachment';
-/** Where a session document holds a record: its generation and its owner's page. */
-export interface RecordLocator { generation: number; owner: string; page: number; revision?: string }
 /** A body to read: its kind and id, and for a prompt, reply or tool record the session and page that hold it. */
 export interface ProcessedBodyRef { kind: ProcessedBodyKind; id: string; at?: RecordLocator & { sessionId: string } }
 export const processedBodyUrl = (projectId: string, ref: ProcessedBodyRef) => `${project(projectId)}/processed/${ref.kind}/${seg(ref.id)}${ref.at === undefined ? ''
@@ -499,27 +161,6 @@ export function useTurnOutline(projectId: string, sessionId: string, filter: Tur
 }
 
 export type FileKind = 'edited' | 'read' | 'all';
-
-/** A file the agent's tools named, and the last turn that did. */
-export interface SessionFile {
-  path: string;
-  calls: number;
-  edits: number;
-  lastTurn: string | null;
-}
-
-interface SessionFilesPage {
-  files: SessionFile[];
-  nextCursor: string | null;
-  /** The session named more files than Myco keeps. */
-  capped: boolean;
-  /** For edited files, when the tools named none: the files the turn summaries name. */
-  namedInSummaries?: string[];
-  /** Set when the session has more turns than the summary read looked at: how many it looked at. */
-  summaryTurnsRead?: number | null;
-  /** The summaries named more files than the list carries. */
-  namedCut?: boolean;
-}
 
 /** The files a session's tools named, a page at a time. */
 export function useSessionFiles(projectId: string, sessionId: string, kind: FileKind) {
@@ -650,42 +291,6 @@ export function useSessionChildren<T>(projectId: string, sessionId: string, chil
   return usePaged<T, DocumentPage<T>>(['session-children', projectId, sessionId, child, query], `${project(projectId)}/sessions/${seg(sessionId)}/${child}?${query}`, { freshness: 'still' });
 }
 
-/** Where in a session its member observed a commit. */
-export type CapturePoint = 'session_start' | 'turn_end' | 'session_end';
-
-/** Whether tracked files differed from an observed commit: `unreadable` when the member could not tell. */
-export type CommitChanges = 'none' | 'uncommitted' | 'unreadable';
-
-/** A commit the session's member observed at its start or its end. */
-export interface CommitObservation {
-  point: CapturePoint;
-  /** The full commit, shown shortened. */
-  headSha: string;
-  branch: string | null;
-  changes: CommitChanges;
-  capturedAt: number;
-}
-
-/** The session's release state and the observation it was classified from. */
-export interface CommitReleaseCheck {
-  state: string;
-  basisKind: string | null;
-  basisRef: string | null;
-  releasePrNumber: number | null;
-  /** What the check stored as its reason, such as GitHub not finding the commit in the repository it checked. */
-  reason?: string | null;
-  checkedAt: number;
-  /** The observation at `point` when `current`; one since replaced there when not; null when the state recorded none. */
-  covers: { point: CapturePoint; current: boolean } | null;
-}
-
-export interface SessionCommits {
-  range?: { visibility: 'not_visible'; reason: 'member_report_required' };
-  /** Start first, then end. */
-  observations: CommitObservation[];
-  release: CommitReleaseCheck | null;
-}
-
 /** The commits the session's member observed at its start and end, and the release check that classified one of them. */
 export function useSessionCommits(projectId: string, sessionId: string) {
   return useQuery({
@@ -693,21 +298,6 @@ export function useSessionCommits(projectId: string, sessionId: string) {
     queryFn: ({ signal }) => fetchJson<SessionCommits>(`${project(projectId)}/sessions/${seg(sessionId)}/commits`, signal),
     ...live('still'),
   });
-}
-
-/** What a session can report it created. */
-export type ArtifactKind = 'pr' | 'issue' | 'tag' | 'release' | 'deploy';
-
-/** One artifact the session reported it created. */
-export interface SessionArtifact {
-  id: string;
-  kind: ArtifactKind;
-  /** The artifact's own id: a pull request or issue number, a tag name, a release or deploy id. */
-  artifactId: string;
-  url: string;
-  /** Whether the page links the URL; otherwise it shows as text. */
-  linked: boolean;
-  reportedAt: number;
 }
 
 /** What the session reported it created, oldest first, a page at a time. */
@@ -779,32 +369,6 @@ export function useProcessedText(projectId: string, ref: ProcessedBodyRef, revis
     queryFn: ({ signal }) => fetchText(processedBodyUrl(projectId, ref), signal),
     ...live('still'),
   });
-}
-
-export interface ToolUsage { toolName: string; count: number }
-export interface ToolSummary {
-  evidenceReady?: boolean;
-  nested?: number;
-  scripts?: number;
-  /** False when the turn has pages the summary did not read: its counts then cover only the start of the turn. */
-  complete: boolean;
-  total: number;
-  failed: number;
-  byTool: ToolUsage[];
-  failures: ToolCallRow[];
-  /** The files the calls read here edited. */
-  files: string[];
-  /** How many files those calls named, edited or not. */
-  filesNamed: number;
-  myco: { tool: string; op: string | null; count: number; failed: number }[];
-  /** What was done with every declared tool, Myco's own among them, as `<tool>/<action>`. */
-  actions: { name: string; count: number; failed: number }[];
-}
-export interface PromptAnswer {
-  id: string; createdAt: number; outcome: string; contextChars: number;
-  parts: Array<{ kind: string; sporeCount?: number; planCount?: number }>;
-  skipped: string[]; failures: Array<{ contributor: string; error: string; operation?: string }>;
-  selection: Record<string, number>;
 }
 
 export type { FamilyRelation, FamilySession, FamilyThread, RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';

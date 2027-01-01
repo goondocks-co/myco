@@ -1,7 +1,8 @@
 import { useLocation } from 'react-router-dom';
 import { ScopeSwitcher, type ScopeAll } from '../design';
 import { useProjects } from '../hooks/use-projects';
-import { isArchived, type ProjectSummary } from '../lib/api';
+import { isArchived } from '../lib/api';
+import type { ProjectSummary } from '../lib/wire';
 import { chooseProject, readChosenProject } from '../lib/project-memory';
 import {
   allProjectsSuffix, clearProjectHref, CODE_MAP_SUFFIX, keptFilters, listHref, pageSuffix, PROJECT_SETTINGS_SUFFIX, SEARCH_CHECK_SUFFIX, projectOf, PROJECTS_PATH, scopeChosenBy, switchProjectHref,

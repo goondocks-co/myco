@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ProjectRemovalStanding } from '@goondocks/myco-shared/project-removal';
-import { deleteJson, fetchJson, patchJson, postJson, type ProjectsResponse } from '../lib/api';
+import { deleteJson, fetchJson, patchJson, postJson } from '../lib/api';
+import type { ProjectsResponse } from '../lib/wire';
 import { live } from '../lib/live';
 
 /** Every project, archived ones included: one read serves the landing page, the navigation and a project's home, each filtering as it needs. */

@@ -5,7 +5,7 @@ import { fetchJson } from '../lib/api';
 import { live, type PagedFreshness } from '../lib/live';
 import { retryPages } from './retry-pages';
 
-export interface Page<T> { rows: T[]; cursor: string | null }
+export interface Page<T> { rows: readonly T[]; cursor: string | null }
 
 /**
  * A cursor-paged read, page after page; `more()` fetches the next while a cursor

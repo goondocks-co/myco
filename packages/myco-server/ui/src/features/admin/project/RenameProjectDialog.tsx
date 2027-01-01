@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Dialog, DialogContent, DialogFooter, Input } from '../../../design';
 import { refusalText } from '../../../hooks/use-access';
 import { useProjectActions } from '../../../hooks/use-projects';
-import type { ProjectSummary } from '../../../lib/api';
+import type { ProjectSummary } from '../../../lib/wire';
 
 /** One input and one action: the name a project shows everywhere it is listed. */
 export function RenameProjectDialog({ project, onClose }: {

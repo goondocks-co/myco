@@ -2,7 +2,7 @@ import { contactOutcome } from '@goondocks/myco-shared/vocabulary';
 import { heldRun, type FleetRun } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { Link } from 'react-router-dom';
-import type { RunnerRow } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { harnessLabel } from '../../../lib/harness';
 import { runPath } from '../../../routes/nav';
 import { taskWords } from '@goondocks/myco-shared/task-words';
