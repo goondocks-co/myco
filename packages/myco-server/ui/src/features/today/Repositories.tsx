@@ -312,7 +312,6 @@ function ConnectBody({ item, projects, onClose, onConnected }: {
   item: UncapturedRootItem; projects: readonly ConnectTarget[]; onClose: () => void; onConnected: (item: UncapturedRootItem) => void;
 }) {
   const connect = useConnectUncaptured();
-  const machine = repositoryMachine(item);
   // Where its member may not start a project, Myco has nothing to choose: a project is picked, never one picked for them,
   // for connecting binds its remote there for every clone and worktree.
   const pickOnly = item.reason === 'auto_create_off';

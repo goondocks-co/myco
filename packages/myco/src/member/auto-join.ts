@@ -875,6 +875,7 @@ export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason'
     case 'archived': return `Myco is not capturing this repository yet: the project it belongs to on ${state.serverUrl} is archived. Connect it to another from ${where}, ${CONNECT_HINT}. ${held}`;
     case undefined:
     case 'outside_folders':
+    case 'folder_gone':
     case 'refused':
     default: return `Myco is not capturing this repository yet: ${state.serverUrl} did not take it on. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
