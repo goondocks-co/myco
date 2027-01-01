@@ -119,21 +119,22 @@ for (const archived of [['proj_1'], ['proj_0', 'proj_1']]) test(`archived retire
   } finally { f.sqlite.close(); }
 });
 
-/** One session on a server nobody uses afterwards, its clock followed wake by wake while the vector store refuses writes, or the reads a plan's sections need, until `refusing` says otherwise. */
-async function afterOneSession(hours: number, options: { keepAwake: boolean; refusing: (at: number) => boolean; refuses?: 'reads' }) {
+/** One session on a server nobody uses afterwards, its clock followed wake by wake while the vector store refuses writes, or the reads a plan's sections or the scoring of two spores need, until `refusing` says otherwise. */
+async function afterOneSession(hours: number, options: { keepAwake: boolean; refusing: (at: number) => boolean; refuses?: 'reads' | 'scoring' }) {
   const f = sqliteEnv();
   try {
     const start = Date.now();
     let now = start;
     f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,?)", [now]);
     f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','spore','myco-agent','project architecture','decision',?)", [now]);
+    if (options.refuses === 'scoring') f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','second','myco-agent','project tests','decision',?)", [now]);
     if (options.refuses === 'reads') f.sqlite.run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content,content_hash,status,created_at,updated_at,token_id,received_at)
       VALUES('proj_1','plan','session','event','machine',?,'hash','active',1,1,'token',1)`, ['# One\n\nfirst part\n\n# Two\n\nsecond part\n']);
     await settingsWriter(f.db).setLeaf('embedding.prevent_deep_sleep', options.keepAwake, 'operator', now);
     await stampRequest(f.db, now);
     const store = cloudflareVectorStore(indexFixture());
     const started: number[] = [], waiting: string[] = [];
-    const refused = (what: 'reads' | 'writes') => { if (what === (options.refuses ?? 'writes') && options.refusing(now - start)) throw new Error('index unavailable'); };
+    const refused = (what: 'reads' | 'writes') => { if (what === (options.refuses === undefined ? 'writes' : 'reads') && options.refusing(now - start)) throw new Error('index unavailable'); };
     const env: ServerEnv = { ...f.serverEnv, origin: 'https://myco.example',
       vectors: { ...store, upsert: async (...args: Parameters<typeof store.upsert>) => { refused('writes'); return store.upsert(...args); },
         get: async (...args: Parameters<typeof store.get>) => { refused('reads'); return store.get(...args); } },
@@ -143,7 +144,8 @@ async function afterOneSession(hours: number, options: { keepAwake: boolean; ref
     const pacer = tickPacer();
     const states = new Set<string>();
     let indexedAt: number | null = null;
-    const unindexed = () => f.sqlite.query('SELECT 1 FROM embedding_versions v WHERE NOT EXISTS (SELECT 1 FROM embedding_receipts r WHERE r.project_id=v.project_id AND r.type=v.type AND r.record_id=v.record_id AND r.ready=1)').get();
+    const unscored = "SELECT 1 FROM embedding_receipts WHERE type='spore' AND neighbor_mean IS NULL";
+    const unindexed = () => (options.refuses === 'scoring' ? f.sqlite.query(unscored).get() : null) ?? f.sqlite.query('SELECT 1 FROM embedding_versions v WHERE NOT EXISTS (SELECT 1 FROM embedding_receipts r WHERE r.project_id=v.project_id AND r.type=v.type AND r.record_id=v.record_id AND r.ready=1)').get();
     while (now - start < hours * 60 * 60_000) {
       const { state, nextWakeMs } = await runTick(env, now, { wake: 'clock', pacer });
       states.add(state);
@@ -159,9 +161,9 @@ async function afterOneSession(hours: number, options: { keepAwake: boolean; ref
   } finally { f.sqlite.close(); }
 }
 
-test.each(['writes', 'reads'] as const)('%s the vector store keeps refusing are tried less and less often, the server rests in between, and they land once it takes them', async (refuses) => {
+test.each(['writes', 'reads', 'scoring'] as const)('%s the vector store keeps refusing are tried less and less often, the server rests in between, and they land once it takes them', async (refuses) => {
   const recovers = 8 * 60 * 60_000;
-  const { started, states, indexedAt } = await afterOneSession(10, { keepAwake: true, refusing: (at) => at < recovers, ...(refuses === 'reads' ? { refuses } : {}) });
+  const { started, states, indexedAt } = await afterOneSession(10, { keepAwake: true, refusing: (at) => at < recovers, ...(refuses === 'writes' ? {} : { refuses }) });
   const waits = started.slice(1).map((at, n) => at - started[n]!);
   expect(waits.length).toBeGreaterThan(4);
   expect(waits[0]).toBeLessThan(5 * 60_000);

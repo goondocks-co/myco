@@ -15,6 +15,11 @@ export class VectorWriteFailed extends Error {
   constructor(override readonly cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)); }
 }
 
+/** The vector store did not answer a read of the vectors scoring compares. */
+export class VectorReadFailed extends Error {
+  constructor(override readonly cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)); }
+}
+
 /**
  * The provider failure policy: pass this one source over, hold the model off until `until`, or
  * pause for an admin.
@@ -64,5 +69,6 @@ export function providerFailureAction(error: unknown, failures: number, now: num
     return pause(`The embedding model's results are too large for search, which holds up to ${VECTOR_DIMENSIONS} numbers for each. Cancel the switch and choose a smaller model.`);
   }
   if (error instanceof VectorWriteFailed) return later('The search index did not take what Myco wrote to it. Myco tries again shortly.');
+  if (error instanceof VectorReadFailed) return later('The search index did not answer. Myco tries again shortly.');
   return later('The embedding model\'s provider answered with something search cannot use. Myco tries again shortly.');
 }

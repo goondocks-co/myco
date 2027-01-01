@@ -9,6 +9,7 @@ import { OBJECT_PUT_IN_FLIGHT_MS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import type { RelationalStore } from '../adapters.js';
 import type { EmbeddingContext, EmbeddingStep } from './reconcile.js';
+import { scoringRead } from './provider-state.js';
 import { VECTOR_LOST_MS, VECTOR_REWRITE_LIMIT } from './provider.js';
 import { HUBNESS_MEMBER as MEMBER } from './receipt-state.js';
 import { encodeVectorPage, readSealedVectors, storeVectorPage, vectorPageKey, VectorPageUnavailable, type SealedMember } from './vector-pages.js';
@@ -98,6 +99,8 @@ function vectorBytes(encoded: string): Uint8Array<ArrayBuffer> {
  * with no distance computed. A step reads the population and the commit token together,
  * and every commit is fenced by that token and that revision: a step commits only against the population it read.
  *
+ * A read the vector store does not answer holds joining off, longer after each failure in a row; leaving goes on.
+ *
  * At rest, every full page of settled members holding their bytes is written to a stored page, verified, and only then
  * do those rows give their bytes up, and pages no member names are released. A stored page that cannot be read ends the
  * step with the retryable `vector-page` phase and nothing computed from it; a page still gone `VECTOR_LOST_MS` after it
@@ -168,7 +171,8 @@ async function calibrationStep(context: EmbeddingContext, projectId: string, now
       const lostBefore = now - VECTOR_LOST_MS;
       const joining = await uncoveredVectors(db, projectId, model, population.epoch, HUBNESS_SUBJECTS);
       const asked = joining.length > 0 ? joining : await leftOut(db, projectId, model, population.epoch, lostBefore, view.probe);
-      const visible = asked.length === 0 ? [] : await vectors.get({ projectId, modelKey: model }, asked.map((r) => r.id));
+      const visible = asked.length === 0 ? [] : await scoringRead(db, now, () => vectors.get({ projectId, modelKey: model }, asked.map((r) => r.id)));
+      if (visible === null) return { phase: 'settled', processed: 0 };
       const seen = new Set(visible.map((v) => v.id));
       const unseen = asked.filter((r) => !seen.has(r.id));
       const lost = unseen.filter((r) => r.updated_at <= lostBefore && r.rewrites < VECTOR_REWRITE_LIMIT);
