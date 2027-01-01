@@ -2,7 +2,8 @@ import { expect, it } from 'bun:test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRunnerUpdateController, readRunnerUpdateState, withRunnerUpdateState, strictRunnerReleaseProbe } from '@myco/runner/update.js';
+import { passTrial } from '../../helpers/runner-trial.js';
+import { createRunnerUpdateController, readRunnerUpdateState, strictRunnerReleaseProbe } from '@myco/runner/update.js';
 import { run as runner } from '@myco/cli/runner.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { installService, uninstallService, startService, statusOfService, stopService } from '@myco/server/service.js';
@@ -47,7 +48,7 @@ it('runner update and rollback require the service-manager stub', async () => {
     start: spec => {
       const result = startService(spec, { platform: 'darwin', runner: stub });
       if (rollback && ++starts === 1) return { ...result, running: false };
-      if (!rollback) withRunnerUpdateState(home, state => { if (state.transaction) state.transaction.phase = 'healthy'; });
+      if (!rollback) passTrial(home);
       return result;
     },
   } })).toBe(true);

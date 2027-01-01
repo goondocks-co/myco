@@ -25,14 +25,19 @@ export type InstallationLease = { acquired: false } | { acquired: true; release(
 
 const leaseFiles = (home: string): string[] => [...new Set([defaultMycoHome(), home].map(canonicalHomePath))].map(lockHome => path.join(lockHome, 'member', REPAIR_LOCK));
 
-/** What the process that holds the installation lease for `home` said it does, read without taking the lease; undefined where none that still runs does, or the holder works for another home. */
-export function installationWork(home: string): string | undefined {
+/** What an installation lease is held for: the runner's own look for a release and its install, the clearing away after one, or any other work on the program. */
+export type InstallationWork = 'update' | 'cleanup' | 'other';
+
+/** What the installation lease for `home` is held for, read without taking it; undefined where no process that still runs holds it, or the holder works for another home. */
+export function installationWork(home: string): InstallationWork | undefined {
   const own = canonicalHomePath(home);
-  return leaseFiles(home).map(readLockHolder).find(holder => holder?.home === own && presenceOf(holder.pid) !== 'absent')?.command;
+  const holder = leaseFiles(home).map(readLockHolder).find(held => held?.home === own && presenceOf(held.pid) !== 'absent');
+  if (holder == null) return undefined;
+  return holder.work === 'update' || holder.work === 'cleanup' ? holder.work : 'other';
 }
 
 /** Serialize every binary publisher with member repair in both selected and default homes. */
-export function acquireInstallationLease(home: string, options: { wait?: boolean; timeoutMs?: number | (() => number); command?: string } = {}): InstallationLease {
+export function acquireInstallationLease(home: string, options: { wait?: boolean; timeoutMs?: number | (() => number); command?: string; work?: InstallationWork } = {}): InstallationLease {
   const leases: LockHandle[] = [];
   const release = () => { for (const lease of leases.splice(0).reverse()) lease.release(); };
   try {
@@ -43,7 +48,7 @@ export function acquireInstallationLease(home: string, options: { wait?: boolean
       });
       if (!held.acquired) { release(); return { acquired: false }; }
       leases.push(held.lock);
-      held.lock.update({ home: canonicalHomePath(home) });
+      held.lock.update({ home: canonicalHomePath(home), work: options.work ?? 'other' });
     }
     return { acquired: true, release };
   } catch (error) { release(); throw error; }
