@@ -55,6 +55,11 @@ const settleTurns = write<[turns: string, ...DocumentKey]>({ name: 'documentProm
     ${count('plans')},${kept('failed_tools')},${kept('myco_calls')},${kept('files_named')},${kept('tool_rollup')},${leadFacts},${kept('tool_state')},tool_revision=tool_revision+1,${kept('input_hash')},${kept('input_chars')},${kept('source_bytes')}
   FROM j WHERE project_id=?2 AND session_id=?3 AND generation=?4 AND prompt_id=j.id AND prompt_id IN (SELECT id FROM j)` });
 
+const listBroughtTurns = write<[...DocumentKey, turns: string]>({ name: 'documentPrompts.listBroughtTurns', sql: `INSERT OR IGNORE INTO session_tool_turns(project_id,session_id,generation,tool,created_at,ord,prompt_id)
+  SELECT p.project_id,p.session_id,p.generation,b.value,p.created_at,p.ord,p.prompt_id
+    FROM json_each(?4) j CROSS JOIN json_each(j.value,'$.brought') b CROSS JOIN session_prompts p
+    ON p.project_id=?1 AND p.session_id=?2 AND p.generation=?3 AND p.prompt_id=json_extract(j.value,'$.id') AND p.turn_key=p.prompt_id` });
+
 export const insertPromptsWrite = (key: DocumentKey, prompts: string): Bound => insertPrompts.bind(...key, prompts);
 export const placePromptsWrite = (key: DocumentKey, placed: string): Bound => placePrompts.bind(placed, ...key);
 export const settleTurnsWrite = (key: DocumentKey, turns: string): Bound => settleTurns.bind(turns, ...key);
@@ -89,3 +94,5 @@ export function cardWrites(key: DocumentKey, turns: string, options: { building:
     ...publicationProgressStatements(project, session, options.now),
   ];
 }
+/** Lists the turns that hold a message a tool brought among those that used that tool. */
+export const listBroughtTurnsWrite = (key: DocumentKey, turns: string): Bound => listBroughtTurns.bind(...key, turns);

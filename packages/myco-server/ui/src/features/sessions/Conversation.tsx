@@ -23,7 +23,7 @@ function inFilter(turn: TurnRow, filter: TurnFilter): boolean {
   if (filter === 'you') return turn.origin === 'user';
   if (filter === 'key') return turn.signal === 'high';
   if (filter === 'failed') return turn.failedTools > 0;
-  return filter === 'all' || (turn.toolsUsed?.[filter] ?? 0) > 0;
+  return filter === 'all' || turn.through?.plugin === filter || (turn.toolsUsed?.[filter] ?? 0) > 0;
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));

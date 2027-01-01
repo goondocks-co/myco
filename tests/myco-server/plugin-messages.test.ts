@@ -23,7 +23,7 @@ async function read(agent: string, lines: readonly Record<string, unknown>[]) {
   const get = async (path: string) => await (await worker.fetch(await asOwner(e.db, `/api/projects/proj_1/sessions/${S}/turns${path}`), { ...e.env, ...OWNER_ENV })).json() as any;
   const own = (await get('?origins=user&order=asc')).rows as { promptId: string; preview: string }[];
   const all = (await get('?origins=user,system,agent_dispatch,hook_injected,unknown&order=asc')).rows as { promptId: string; origin: string; preview: string }[];
-  return { own, all, turn: (id: string) => get(`/${id}`), learns: async (id: string) => (await documentTurnInput(e.serverEnv, 'proj_1', S, id))! };
+  return { own, all, get, turn: (id: string) => get(`/${id}`), learns: async (id: string) => (await documentTurnInput(e.serverEnv, 'proj_1', S, id))! };
 }
 
 describe('a message through a plugin’s tool', () => {
@@ -32,7 +32,7 @@ describe('a message through a plugin’s tool', () => {
   const reply = (text: string) => ({ type: 'assistant', message: { id: text, role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
 
   it('is the person’s own prompt when they wrote it, and another agent’s when that did', async () => {
-    const { own, all, turn, learns } = await read('claude-code', [
+    const { own, all, get, turn, learns } = await read('claude-code', [
       user('p1', 'Add the price field'), reply('Done. Publish it?'),
       user('p2', woken(asks + message('Yes')), notice), reply('Published'),
       { type: 'attachment', attachment: { type: 'queued_command', prompt: woken(message('Round it too')), origin: { kind: 'task-notification' } } }, reply('Rounded'),
@@ -42,6 +42,7 @@ describe('a message through a plugin’s tool', () => {
     expect(own.map(({ preview }) => preview)).toEqual(['Add the price field', 'Yes', 'Round it too']);
     expect(all.map(({ origin }) => origin)).toEqual(['user', 'user', 'user', 'agent_dispatch', 'system']);
     const [, yes, , shop] = all;
+    expect((await get('?filter=hypha&order=asc')).rows.map(({ preview }: any) => preview)).toEqual(['Yes', 'Round it too', 'Does the list round?']);
     expect((await turn(yes!.promptId)).prompt).toMatchObject({ text: 'Yes', origin: 'user', through: { plugin: 'hypha', from: null, question: 'Publish it now?' } });
     expect((await turn(shop!.promptId)).prompt).toMatchObject({ text: 'Does the list round?', through: { plugin: 'hypha', from: 'shop' } });
     // A bare "Yes" says nothing by itself; with its question it is a decision to learn from.
@@ -58,9 +59,10 @@ describe('a message through a plugin’s tool', () => {
       { type: 'session_meta', payload: { id: S } }, { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-1' } },
       item('user', 'Add the price field'), item('developer', added(message('Use whole cents'))), item('developer', 'Be brief.'), item('assistant', 'Done'),
     ]);
-    for (const { own, turn, learns } of [claude, codex]) {
+    for (const { own, get, turn, learns } of [claude, codex]) {
       expect(own.map(({ preview }) => preview)).toEqual(['Add the price field']);
       expect((await turn(own[0]!.promptId)).children.map(({ prompt }: any) => [prompt.text, prompt.origin])).toEqual([['Use whole cents', 'user']]);
+      expect((await get('?filter=hypha')).rows).toHaveLength(1);
       expect((await learns(own[0]!.promptId)).steering.map(({ text }) => text)).toEqual(['Use whole cents']);
     }
   });
