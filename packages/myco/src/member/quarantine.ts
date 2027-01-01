@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
+import { sha256 } from '../utils/sha256.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { CaptureLossLedger } from './capture-loss.js';
 import type { OutboundEvent } from './envelope.js';
@@ -96,8 +96,8 @@ function readArchivedRecords(spool: MemberSpool, file: string): { records: Spool
     try {
       const record = JSON.parse(line) as unknown;
       if (archiveRecord(record)) records.push(record);
-      else damaged.push(`${prefix}:${index}:${crypto.createHash('sha256').update(line).digest('hex')}`);
-    } catch { damaged.push(`${prefix}:${index}:${crypto.createHash('sha256').update(line).digest('hex')}`); }
+      else damaged.push(`${prefix}:${index}:${sha256(line)}`);
+    } catch { damaged.push(`${prefix}:${index}:${sha256(line)}`); }
   }
   if (records.length === 0 && damaged.length === 0) damaged.push(`${prefix}:empty`);
   return { records, damaged };

@@ -6,7 +6,7 @@ import { deriveId, mintId, promptEvent, turnEvent, type OutboundEvent } from '..
 import { featureAdvertised, type ContextAskRequest } from '../member/context-cache.js';
 import { readSessionState, type SessionState } from '../member/session-state.js';
 import { promptContext, queuePromptRecall } from '../member/prompt-context.js';
-import { sha256Text } from '../member/text.js';
+import { sha256 } from '../utils/sha256.js';
 import { sessionNotice } from '../member/delivery-notice.js';
 import type { HookResponse } from './response.js';
 import { HOOK_CONFIG } from './hook-config.generated.js';
@@ -133,7 +133,7 @@ export async function main(opts: HookMainOptions = {}) {
     const named = namePrompt(HOOK_CONFIG[agent]?.promptIdentity, sessionId, input.promptKey, features, transcriptWritesRows);
     const asksPrompt = (HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection !== false || HOOK_CONFIG[agent]?.capabilities.promptRecallToolDelivery === true)
       && !isHarnessSystemNotification(NOTIFICATION_BUNDLES, agent, text);
-    const hash = sha256Text(text);
+    const hash = sha256(text);
     const human = decision.origin === undefined || decision.origin === 'human';
     // The prompt id the turn-start event names: this submission's own, once it is named.
     let turnPromptId: string | undefined;

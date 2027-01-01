@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import crypto from 'node:crypto';
+import { sha256 } from '../utils/sha256.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS } from './constants.js';
 import type { BlobSource } from './envelope.js';
 import { readStagedBlob, type StagedBlobRead } from './staged-blobs.js';
@@ -24,7 +24,7 @@ function recoveryBytes(source: BlobSource): Buffer | null {
     fd = fs.openSync(source.recovery.path, 'r');
     const bytes = Buffer.alloc(source.size);
     const length = fs.readSync(fd, bytes, 0, source.size, source.recovery.offset ?? 0);
-    return length === source.size && crypto.createHash('sha256').update(bytes).digest('hex') === source.sha256 ? bytes : null;
+    return length === source.size && sha256(bytes) === source.sha256 ? bytes : null;
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }

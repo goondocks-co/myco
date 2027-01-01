@@ -25,8 +25,8 @@
  * that key early loses attribution silently and entirely. That is a contract on
  * the format, not a property of this code.
  */
-import fs from 'node:fs';
 import path from 'node:path';
+import { conversationSlice } from '../utils/conversation-file.js';
 import { getAtPath } from '../utils/dot-path.js';
 import { canonicalPath, canonicalRootIdentity, resolveRepositoryRoot, repositoryRootResolver } from '../utils/git-files.js';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
@@ -47,28 +47,18 @@ export const MAX_HEADER_LINES = 40;
  * carries the key.
  */
 export function transcriptHeadField(filePath: string, dotPath: string): string | null {
-  let handle: number;
-  try {
-    handle = fs.openSync(filePath, 'r');
-  } catch {
-    return null;
-  }
-  try {
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    const read = fs.readSync(handle, buffer, 0, buffer.length, 0);
-    for (const line of buffer.subarray(0, read).toString('utf8').split('\n').slice(0, MAX_HEADER_LINES)) {
-      if (line.trim() === '') continue;
-      try {
-        const found = getAtPath(JSON.parse(line) as unknown, dotPath);
-        if (typeof found === 'string' && found !== '') return found;
-      } catch {
-        continue;
-      }
+  let head: string;
+  try { head = conversationSlice(filePath, 0, HEAD_BYTES).toString('utf8'); } catch { return null; }
+  for (const line of head.split('\n').slice(0, MAX_HEADER_LINES)) {
+    if (line.trim() === '') continue;
+    try {
+      const found = getAtPath(JSON.parse(line) as unknown, dotPath);
+      if (typeof found === 'string' && found !== '') return found;
+    } catch {
+      continue;
     }
-    return null;
-  } finally {
-    fs.closeSync(handle);
   }
+  return null;
 }
 
 /** The working directory a transcript records, or null. */

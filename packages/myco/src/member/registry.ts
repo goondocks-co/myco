@@ -1,4 +1,5 @@
 import { MYCO_TOKENS, RANDOM_TOKEN_PATTERN } from '@goondocks/myco-shared/secret-shapes';
+import { sha256 } from '../utils/sha256.js';
 import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
 /**
  * The member registry, in two parts.
@@ -26,7 +27,6 @@ import { noteConnected, noteDisconnected, type EndedConnection } from './left-be
 import { assertDecisionsReadable, noteDecision, noteServerLeft } from './git-folders.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootTopologyWitnesses, filesystemWitnessesCurrent, type FilesystemWitness } from '../utils/filesystem-proof.js';
@@ -139,7 +139,7 @@ export function deploymentUrl(serverUrl: string): string {
 
 /** The key a Deployment is filed under: the hash of its {@link deploymentUrl}. */
 export function deploymentKeyFor(serverUrl: string): string {
-  return crypto.createHash('sha256').update(deploymentUrl(serverUrl)).digest('hex').slice(0, KEY_HEX_CHARS);
+  return sha256(deploymentUrl(serverUrl)).slice(0, KEY_HEX_CHARS);
 }
 
 export function deploymentPath(serverUrl: string, mycoHome: string = resolveMycoHome()): string {
@@ -160,7 +160,7 @@ export function machineSettingsPath(serverUrl: string, mycoHome: string = resolv
 }
 
 export function registryKeyFor(root: string): string {
-  return crypto.createHash('sha256').update(canonicalRootIdentity(root)).digest('hex').slice(0, KEY_HEX_CHARS);
+  return sha256(canonicalRootIdentity(root)).slice(0, KEY_HEX_CHARS);
 }
 
 export function registryEntryPath(root: string, mycoHome: string = resolveMycoHome()): string {
@@ -447,7 +447,7 @@ export function readRegistryEntry(root: string, mycoHome: string = resolveMycoHo
 
 /** A binding's original spelling remains a valid key until it is migrated. */
 function legacyRegistryKey(root: string): string {
-  return crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, KEY_HEX_CHARS);
+  return sha256(path.resolve(root)).slice(0, KEY_HEX_CHARS);
 }
 
 type RootBindingFile = { file: string; binding: ProjectBinding; identity: string; witness?: FilesystemWitness };
@@ -1112,5 +1112,5 @@ export function environmentTokenId(record: Pick<DeploymentMembership, 'token'>):
 export function membershipTokenDigest(membership: Pick<DeploymentMembership, 'token'>): string {
   const { member } = MYCO_TOKENS;
   const input = member.pattern.test(membership.token) ? member.digestInput(membership.token) : membership.token;
-  return crypto.createHash('sha256').update(input).digest('hex');
+  return sha256(input);
 }

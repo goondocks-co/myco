@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { conversationName } from '../utils/conversation-file.js';
 import { pathWithin } from '../utils/path-within.js';
 
 import { exclusiveTranscriptDiscovery } from '../member/settings-folder-paths.js';
@@ -187,14 +188,15 @@ function walk(
 
   for (const entry of entries) {
     if (shouldStop() || out.length >= limit) return;
-    if (!matcher.test(entry.name)) continue;
+    const name = isLast ? conversationName(entry.name) : entry.name;
+    if (!matcher.test(name)) continue;
 
-    const captured = matcher.capturesSessionId ? matcher.extractSessionId(entry.name) : sessionIdSoFar;
+    const captured = matcher.capturesSessionId ? matcher.extractSessionId(name) : sessionIdSoFar;
 
     if (isLast) {
       if (!entry.isFile()) continue;
       if (!captured) continue;
-      out.push({ sessionId: captured, filePath: path.join(dir, entry.name) });
+      out.push({ sessionId: captured, filePath: path.join(dir, name) });
       continue;
     }
 

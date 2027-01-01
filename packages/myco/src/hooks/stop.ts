@@ -1,5 +1,5 @@
 import { captureTranscriptPrompts, transcriptPromptBackfill } from '../member/transcript-prompts.js';
-import fs from 'node:fs';
+import { conversationStat } from '../utils/conversation-file.js';
 import { getMachineId } from '../machine-id.js';
 import { runMemberHook, type HookMainOptions, type HookOutcome, type HookRun } from '../member/capture.js';
 import { responseEvent, turnEvent, type OutboundEvent } from '../member/envelope.js';
@@ -141,7 +141,7 @@ export function transcriptPhase(run: HookRun): TranscriptPhase {
 }
 
 function transcriptSize(file: string): number {
-  try { return fs.statSync(file).size; } catch { return 0; }
+  try { return conversationStat(file).size; } catch { return 0; }
 }
 
 export async function main(opts: HookMainOptions = {}) {

@@ -1,6 +1,6 @@
 import { CAPTURE_SAMPLE, captureLeaks } from '../helpers/secret-corpus.ts';
 import { promptKeyHash } from '@goondocks/myco-shared/prompt-identity';
-import { sha256Text } from '@myco/member/text.js';
+import { sha256 } from '@myco/utils/sha256.js';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 /**
  * The prompt hook names each submission by its agent's declared identity, behind the Deployment's `prompt-identity`
@@ -126,7 +126,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
     const events = await PARSERS.codex.parse({ lines, sessionId, transcriptId: sessionId, now: Date.now(), scheme: 'codex-turn-v1', recordScheme: 'source-record-v1' });
     const ask = served.asked[0]!;
     expect(events.find(event => event.kind === 'prompt')?.payload).toMatchObject({
-      promptId: ask.promptId, promptKeyHash: promptKeyHash(sha256Text, ask.text), text: ask.text,
+      promptId: ask.promptId, promptKeyHash: promptKeyHash(sha256, ask.text), text: ask.text,
     });
   });
 });

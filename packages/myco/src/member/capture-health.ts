@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import { attemptCaptureLossRecording, CaptureLossLedger } from './capture-loss.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
+import { conversationStat } from '../utils/conversation-file.js';
 import { ensurePrivateFile } from './store.js';
 import { bufferLockPath, pointersOf, readSessionStateResultUnlocked, writeSessionStateUnlocked } from './session-state.js';
 import type { MemberSpool as ObservedSpool } from './capture-observations.js';
@@ -46,7 +46,7 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
     for (const pointer of pointersOf(read.state)) {
       if (pointer.refused !== undefined) continue;
       try {
-        const stat = fs.statSync(pointer.path);
+        const stat = conversationStat(pointer.path);
         if (stat.size <= pointer.nextOffset || upToDate) continue;
         transcripts.add(sessionId);
         const pending: WaitingCapture = waiting.get(sessionId) ?? { events: false, transcripts: false };

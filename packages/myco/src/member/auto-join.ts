@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ENCLOSING_FOLDERS_MAX, HELD_CAPTURE_TTL_DAYS, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal, type EnclosingFolder, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import { sha256 } from '../utils/sha256.js';
 import { resolveRepositoryProjectRoot, isSafeProjectRoot } from '../project-root.js';
 import { canonicalPath, canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { cacheFolders, temporaryFolders, isAgentScratchDirectory } from '../utils/temporary-folders.js';
@@ -277,7 +278,7 @@ export function machineSalt(mycoHome: string): string {
 interface RootKeyContext { home: string; identity: string; key: string; keys: Set<string> }
 const rootKeyContexts = new Map<string, RootKeyContext>();
 const rootContextKey = (rootKey: string, mycoHome: string): string => `${path.resolve(mycoHome)}\0${rootKey}`;
-const saltedRootKey = (root: string, mycoHome: string, salt = machineSalt(mycoHome)): string => crypto.createHash('sha256').update(`${salt}\0${root}`).digest('hex').slice(0, 32);
+const saltedRootKey = (root: string, mycoHome: string, salt = machineSalt(mycoHome)): string => sha256(`${salt}\0${root}`).slice(0, 32);
 
 function rootKeyContext(root: string, mycoHome: string): RootKeyContext {
   const identity = canonicalRootIdentity(root), replaced = replacedKey(identity, mycoHome), salt = machineSalt(mycoHome);
@@ -886,7 +887,7 @@ function readSeen(rootKey: string, mycoHome: string, serverUrl?: string): SeenSe
   return read.ok && Array.isArray(read.value?.seen) && typeof read.value.unreported === 'number' ? read.value : { seen: [], unreported: 0 };
 }
 
-const seenSessionId = (sessionId: string): string => crypto.createHash('sha256').update(sessionId).digest('hex').slice(0, 16);
+const seenSessionId = (sessionId: string): string => sha256(sessionId).slice(0, 16);
 
 /** Whether this session met the repository before it had a connection. */
 export function sessionMetUnconnected(rootKey: string, sessionId: string, mycoHome: string, serverUrl: string): boolean {
@@ -1060,7 +1061,7 @@ export function clearLeft(rootKey: string, mycoHome: string): void {
 export function noticeOnce(sessionId: string, mycoHome: string, now: number, serverUrl?: string, purpose?: 'tools' | 'project-gone'): boolean {
   const dir = path.join(autoJoinDir(mycoHome), 'noticed');
   const identity = serverUrl === undefined ? sessionId : `${deploymentUrl(serverUrl)}\0${sessionId}`;
-  const marker = path.join(dir, crypto.createHash('sha256').update(purpose === undefined ? identity : `${purpose}\0${identity}`).digest('hex').slice(0, 32));
+  const marker = path.join(dir, sha256(purpose === undefined ? identity : `${purpose}\0${identity}`).slice(0, 32));
   if (fs.existsSync(marker)) return false;
   try {
     ensureMemberDir(dir, mycoHome);

@@ -37,6 +37,7 @@ import { assertMemberTranscriptDestination, TranscriptDestinationError } from '.
  * server acknowledged.
  */
 import fs from 'node:fs';
+import { conversationStat } from '../utils/conversation-file.js';
 import { anotherUntil } from './git-folders.js';
 import { transcriptPlacer, type DirectoryMapping } from '../symbionts/transcript-attribution.js';
 import { enumerateTranscripts, manifestTranscriptDiscovery } from '../symbionts/transcript-discovery.js';
@@ -251,7 +252,7 @@ export function transcriptCandidate(
   agent: string, sessionId: string, filePath: string, root: string, machineId: string, now: number,
 ): Candidate | 'active' | null {
   let stat: fs.Stats;
-  try { stat = fs.statSync(filePath); } catch { return null; }
+  try { stat = conversationStat(filePath); } catch { return null; }
   if (!stat.isFile() || stat.size === 0) return null;
   if (now - stat.mtimeMs < IMPORT_ACTIVE_FLOOR_MS) return 'active';
   const pointer = transcriptPointerFor(filePath, machineId, undefined, agent);
@@ -295,7 +296,7 @@ export function collectCandidates(
     const until = untils.get(root)!;
     if (until === null) return false;
     try {
-      const { birthtimeMs, mtimeMs } = fs.statSync(filePath);
+      const { birthtimeMs, mtimeMs } = conversationStat(filePath);
       return (birthtimeMs > 0 ? Math.min(birthtimeMs, mtimeMs) : mtimeMs) <= until;
     } catch { return true; }
   };
@@ -567,8 +568,8 @@ export async function shipSession(
 
   const pointer = transcriptPointerFor(filePath, machineId, undefined, candidate.agent);
   if (pointer === null) return 'absent';
-  const size = fs.statSync(filePath, { throwIfNoEntry: false })?.size;
-  if (size === undefined) return 'absent';
+  let size: number;
+  try { size = conversationStat(filePath).size; } catch { return 'absent'; }
   if (size <= fromOffset) return 'replaced';
 
   // The session's facts once, not once per run. They are the same two events
