@@ -156,6 +156,19 @@ Every shared resource below has exactly one sanctioned writer. Adding a second e
 - **External agents** (Copilot code review, other non-members holding an access key): read with `myco_search`, and record what you found with `myco_spores_write` `op: "save"`, where you are offered it, citing the pull request you reviewed as `provenance_kind: "pr"` — see [docs/external-agents.md](docs/external-agents.md).
 - Use `@myco/*` path aliases for imports from `src/*`.
 
+## Code Review Rules
+
+- Do not request Copilot reviews. Codex is the default automated reviewer.
+- Report what would go wrong for someone who uses Myco: lost or leaked work, a wrong answer, a command that fails, a page that says something untrue, an update that breaks a machine. Leave out cases that need several unlikely things at once.
+- Flag any read or write not bound to the authenticated Project, and any actor using another actor's tool surface (see [Actors and Boundaries](#actors-and-boundaries)).
+- Flag errors converted into empty or default results. They hide authorization failures and lost data.
+- Flag lost or duplicated capture data, and any second way of identifying a record that already has a canonical id.
+- Flag writes that bypass the single capability owning shared state (see [Capabilities](#capabilities-single-writers-for-shared-state)).
+- Flag updates or migrations that destroy user state or overwrite users' own agent configuration.
+- When the server core changes, check that native and Cloudflare deployments keep the same behavior.
+- If Myco tools are available, check prior decisions with `myco_search` before reporting code that looks odd or needlessly strict. Code and `docs/` take precedence over what it returns. This repository is public: never quote sessions, names or messages from Myco in a comment.
+- Don't ask for additional tests or report missing coverage. Do flag removal of the last test for a failure listed in [what we test](docs/development/testing.md), and added tests of wording, internals or a single finding.
+
 <!-- myco:managed:start -->
 ## Myco Managed Guidance
 
