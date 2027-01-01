@@ -11,7 +11,7 @@ export interface ToolRollup {
   myco: { name: string; count: number; failed: number }[];
   /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`; absent on a turn stored before it was told. */
   actions?: { name: string; count: number; failed: number }[];
-  /** How many calls of each tool the harness names were those actions. */
+  /** How many calls of each tool the harness names were an action of a declared tool, Myco's own included. */
   told?: Record<string, number>;
   firstError: string | null;
   filesEdited: number;
@@ -37,7 +37,7 @@ export interface ToolState {
   mycoCalls: number;
   /** How many of those actions each tool has. */
   used: Record<string, number>;
-  /** How many calls were those actions, by the name the harness gives the call. */
+  /** How many calls were an action of a declared tool, Myco's own included, by the name the harness gives the call. */
   told: Record<string, number>;
   last: number | null;
 }
@@ -120,7 +120,7 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
     state.actions = actionCounts(state.actions, toolActionKey(other), sign, other.failed);
     state.used = nameCounts(state.used, other.tool, sign);
   }
-  if (others.length > 0 && contribution.calls > 0) state.told = nameCounts(state.told, call.name, sign);
+  if ((action !== null || others.length > 0) && contribution.calls > 0) state.told = nameCounts(state.told, call.name, sign);
   state.removedErrors.push(record.id);
   state.errors = state.errors.filter(([id]) => id !== record.id);
   if (contribution.failed && sign === 1) state.errors.push([record.id, record.created_at, String(record.error_message ?? 'Tool call failed').slice(0, ERROR_EXCERPT_CHARS)]);
@@ -137,7 +137,7 @@ export function needsToolInput(record: DocRecord, harness: string | null): boole
 /** The persisted accumulator contains scalars; keyed rows retain distinct contributions. */
 export function scalarToolState(state: ToolState): string {
   return JSON.stringify({ evidenceReady: state.evidenceReady, total: state.total, failed: state.failed, mycoCalls: state.mycoCalls, nested: state.nested,
-    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), ...(Object.keys(state.used).length === 0 ? {} : { used: state.used, told: state.told }), last: state.last });
+    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), ...(Object.keys(state.used).length === 0 ? {} : { used: state.used }), ...(Object.keys(state.told).length === 0 ? {} : { told: state.told }), last: state.last });
 }
 export function parseToolState(text: string): ToolState {
   const { total, failed, mycoCalls, nested, last, evidenceReady, scripts = 0, used = {}, told = {} } = JSON.parse(text) as Partial<ToolState>;

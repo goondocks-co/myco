@@ -67,6 +67,9 @@ export function recordActions(record: DocRecord): ToolAction[] {
   return tool === null ? (record.activity as CallActivity | null | undefined)?.actions ?? [] : [{ tool: 'myco', action: tool, operation: op }];
 }
 
+/** Whether a call did anything beside its one action, so that its failure may not be that action's. */
+export const isShared = (record: DocRecord): boolean => (record.activity as CallActivity | null | undefined)?.shared === true;
+
 /** The name an action is counted under. */
 export const actionKey = ({ action, operation }: Pick<ToolAction, 'action' | 'operation'>): string => action + (operation === null ? '' : `:${operation}`);
 

@@ -19,13 +19,15 @@ describe('whose call a tool call is', () => {
   });
 
   it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
-    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with' },
+    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with', valued: ['--with', '--as'] },
       actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } }];
     const of = (command: string) => recogniseCommand(command, declared);
     const action = (name: string, operation: string | null = null) => ({ tool: 'desk', action: name, operation });
     expect(of('desk open a')).toEqual({ actions: [action('open')], shared: false });
     expect(of('cd /a && desk open all --quiet; desk close "private words"')).toEqual({ actions: [action('open all'), action('other')], shared: true });
-    expect(of(`desk call desk_note --with '{"do":"add"}'`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    for (const order of [`desk_note --with '{"do":"add"}'`, `--plain --as desk_private --with '{"do":"add"}' desk_note`]) expect(of(`desk call ${order}`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    // What failed may be the part that could not be read.
+    expect(of('desk open; echo "never closed')).toEqual({ actions: [action('open')], shared: true });
     expect(of(`desk call desk_note --with '{"do":"private words"}'; desk call desk_private_words`).actions).toEqual([action('desk_note'), action('other')]);
     expect([of('echo desk open'), of('desk-two open')].map(({ actions }) => actions)).toEqual([[], []]);
     expect(of('desk open;'.repeat(20)).actions).toHaveLength(8);

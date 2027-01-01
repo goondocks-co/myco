@@ -11,8 +11,9 @@ export const toolName = (tool: string): string => DECLARATIONS.find(({ id }) => 
 /** Whether an id is a declared tool's. */
 export const isTool = (id: string): boolean => DECLARATIONS.some((tool) => tool.id === id);
 
-/** The declared tools these counts hold, in the order they are declared. */
-export const usedTools = (counts: Readonly<Record<string, number>>): string[] => DECLARATIONS.map(({ id }) => id).filter((id) => (counts[id] ?? 0) > 0);
+/** The declared tools these counts hold, in the order they are declared; none where a Deployment does not tell them. */
+export const usedTools = (counts: Readonly<Record<string, number>> = {}): { tool: string; name: string; count: number }[] =>
+  DECLARATIONS.map(({ id, name }) => ({ tool: id, name, count: counts[id] ?? 0 })).filter(({ count }) => count > 0);
 
 /** An action in words; one its tool does not declare reads "Other". */
 export function actionWords(name: string): string {

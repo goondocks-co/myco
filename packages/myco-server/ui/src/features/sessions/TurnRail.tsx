@@ -81,7 +81,7 @@ function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut
           {turn.origin === 'agent_dispatch' && lead === null && <span>{ORIGIN_LABEL.agent_dispatch}</span>}
           {MARK_WORDS.filter(([mark]) => turn.marks?.[mark] === true).map(([mark, word]) => <span key={mark} className="font-medium text-ink-2">{word}</span>)}
           {turn.failedTools > 0 && <span className="font-medium text-bad">{turn.failedTools.toLocaleString()} failed</span>}
-          {turn.toolRollup != null && usedTools(turn.toolsUsed).map((tool) => <span key={tool} className="font-semibold text-primary">{toolName(tool)} {turn.toolsUsed[tool]!.toLocaleString()}</span>)}
+          {turn.toolRollup != null && usedTools(turn.toolsUsed).map(({ tool, name, count }) => <span key={tool} className="font-semibold text-primary">{name} {count.toLocaleString()}</span>)}
           {turn.toolCallCount > 0 && <span className="ml-auto">{count(turn.toolCallCount, 'call')}</span>}
         </span>
       </span>

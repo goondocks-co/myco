@@ -2,7 +2,7 @@ import type { ToolDeclaration } from '../contract.js';
 
 export const MYCO: ToolDeclaration = {
   id: 'myco', name: 'Myco', servers: ['myco'], toolPrefix: 'myco_', operationField: 'op',
-  commands: ['myco'], toolCommand: { words: 'tool call', input: '--input' },
+  commands: ['myco'], toolCommand: { words: 'tool call', input: '--input', valued: ['--input', '--credential'] },
   actions: {
     myco_search: 'Searched',
     'myco_spores:get': 'Opened a spore', 'myco_spores:list': 'Listed spores', 'myco_spores:save': 'Saved a spore', 'myco_spores:supersede': 'Replaced a spore',

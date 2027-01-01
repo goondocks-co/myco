@@ -13,7 +13,7 @@ import { SEARCH_MIN_CHARS, useSearchPages } from '../../hooks/use-search';
 import { useMe } from '../../hooks/use-me';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useIsAdmin } from '../../hooks/use-me';
-import { toolName, usedTools } from '@goondocks/myco-shared/activity/words';
+import { usedTools } from '@goondocks/myco-shared/activity/words';
 import { untitledWords, useSession, useSessionChildren, type SessionPlanRow, type SessionResponse, type SessionRow, type TurnFilter } from '../../hooks/use-sessions';
 import { useNow } from '../../hooks/use-today';
 import { ApiError } from '../../lib/api';
@@ -191,7 +191,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from {author}</CountButton>
               <CountButton>{countEvidence(answer, 'toolCalls', 'tool call', undefined, agent)}</CountButton>
               <CountButton tone={counts.failedTools > 0 ? 'bad' : undefined} value={failures.value} onClick={() => openFilter('failed')}>{failures.label}</CountButton>
-              {usedTools(counts.toolsUsed).map((tool) => <CountButton key={tool} onClick={() => openFilter(tool)}><span data-tool={tool}>{toolName(tool)} <strong className="font-semibold tabular-nums text-primary">{counts.toolsUsed[tool]!.toLocaleString()}</strong></span></CountButton>)}
+              {usedTools(counts.toolsUsed).map(({ tool, name, count: uses }) => <CountButton key={tool} onClick={() => openFilter(tool)}><span data-tool={tool}>{name} <strong className="font-semibold tabular-nums text-primary">{uses.toLocaleString()}</strong></span></CountButton>)}
               {answer.visibility.mycoCalls !== 'recorded' && <CountButton>{countEvidence(answer, 'mycoCalls', 'Myco call', undefined, agent)}</CountButton>}
               <CountButton onClick={() => setTab('files')}>{fileEditWords(answer.fileEdits, agent)}</CountButton>
               <CountButton onClick={() => setAbout(true)}>About this session</CountButton>

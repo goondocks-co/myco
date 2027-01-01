@@ -15,8 +15,8 @@ export interface ToolDeclaration {
   readonly operationField?: string;
   /** The programs that are this tool, by the names a command line starts them with. */
   readonly commands?: readonly string[];
-  /** The command that calls a tool of its server: the words before the tool's name, and the option that holds the arguments. */
-  readonly toolCommand?: { readonly words: string; readonly input: string };
+  /** The command that calls a tool of its server: the words it starts with, the option that holds the arguments, and every option that takes the word after it. */
+  readonly toolCommand?: { readonly words: string; readonly input: string; readonly valued: readonly string[] };
   /**
    * What it is called for, in words: by the name of its server's tool, with `:` and the operation where it has several,
    * or by the first words of its command. Any other command of it counts as `OTHER_ACTION`.

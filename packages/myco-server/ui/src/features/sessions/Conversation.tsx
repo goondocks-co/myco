@@ -22,7 +22,7 @@ function inFilter(turn: TurnRow, filter: TurnFilter): boolean {
   if (filter === 'you') return turn.origin === 'user';
   if (filter === 'key') return turn.signal === 'high';
   if (filter === 'failed') return turn.failedTools > 0;
-  return filter === 'all' || (turn.toolsUsed[filter] ?? 0) > 0;
+  return filter === 'all' || (turn.toolsUsed?.[filter] ?? 0) > 0;
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -36,7 +36,7 @@ export interface ConversationProps {
   summariesWait?: string | null;
   contexts?: Record<string, { subagents: number }>;
   /** How often the session used each declared tool. */
-  toolsUsed: Readonly<Record<string, number>>;
+  toolsUsed: Readonly<Record<string, number>> | undefined;
   /** How many prompts the session holds, of every origin. */
   turnsTotal: number;
   /** How many of them a person typed. */
@@ -177,7 +177,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
         <TurnRail learningAgedOut={learningAgedOut}
           ref={listRef}
           search={search}
-          tools={usedTools(toolsUsed)}
+          tools={usedTools(toolsUsed).map(({ tool }) => tool)}
           filter={filter}
           onFilter={setFilter}
           order={order}

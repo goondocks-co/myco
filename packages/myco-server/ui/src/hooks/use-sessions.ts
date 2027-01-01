@@ -122,7 +122,9 @@ export interface ToolCallRow {
   mycoTool: string | null;
   mycoOp: string | null;
   /** What it did with declared tools, as `<tool>/<action>`. */
-  actions: string[];
+  actions?: string[];
+  /** Whether it did more than that: its failure may not be theirs. */
+  shared?: boolean;
   inputPreview: string | null;
   inputBytes: number | null;
   inputTruncated: boolean;
@@ -267,7 +269,7 @@ export interface TurnRow {
   failedTools: number;
   mycoCalls: number;
   /** How often the turn used each declared tool, by the tool's id. */
-  toolsUsed: Record<string, number>;
+  toolsUsed?: Record<string, number>;
   /** Null until this session's document catches up: only `toolCallCount` is known then. */
   toolRollup: ToolRollup | null;
   /** What a turn no person typed was, then its substance, in the server's words; null for a person's turn. */
@@ -292,7 +294,7 @@ export interface ToolRollup {
   myco: Array<{ name: string; count: number; failed: number }>;
   /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`. */
   actions?: Array<{ name: string; count: number; failed: number }>;
-  /** How many calls of each tool the harness names were those actions. */
+  /** How many calls of each tool the harness names were an action of a declared tool, Myco's own included. */
   told?: Record<string, number>;
   firstError: string | null;
   filesEdited: number;

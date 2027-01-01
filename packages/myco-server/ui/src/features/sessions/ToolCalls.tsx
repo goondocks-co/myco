@@ -24,19 +24,24 @@ const block = 'max-h-[256px] overflow-auto whitespace-pre-wrap break-words round
 
 /** What a call did with declared tools, as "routr: started a worker", or null for a call of any other tool. */
 function callWords(row: ToolCallRow): string | null {
-  if (row.actions.length === 0) return null;
-  const said = row.actions.map((action) => {
+  const { actions = [] } = row;
+  if (actions.length === 0) return null;
+  const said = actions.map((action) => {
     const words = actionWords(action);
     return `${toolName(action.slice(0, action.indexOf('/')))}: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
   });
   return [...new Set(said)].join(', ');
 }
 
-/** A call by what it did, with the name its harness gave it beside; by that name alone where nothing tells what it did. */
+/**
+ * A call by what it did, with the name its harness gave it beside; by that name alone where nothing tells what it did,
+ * and by that name first where it failed and did more than that.
+ */
 function CallName({ row }: { row: ToolCallRow }) {
-  const words = callWords(row);
-  return words === null ? <span className="shrink-0 t-mono text-ink">{toolLabel(row.toolName)}</span>
-    : <><span className="text-ink">{words}</span><span className="min-w-0 truncate t-mono text-faint">{toolLabel(row.toolName)}</span></>;
+  const words = callWords(row), name = toolLabel(row.toolName);
+  if (words === null) return <span className="shrink-0 t-mono text-ink">{name}</span>;
+  return row.shared === true && row.outcome === 'failed' ? <><span className="shrink-0 t-mono text-ink">{name}</span><span className="min-w-0 text-muted">{words}</span></>
+    : <><span className="text-ink">{words}</span><span className="min-w-0 truncate t-mono text-muted">{name}</span></>;
 }
 
 /** A call's input, output and error in full, or as much as was kept with a link to the rest. */
@@ -102,7 +107,7 @@ function FailedCall({ projectId, sessionId, row }: { projectId: string; sessionI
   const said = row.errorMessage ?? (row.outputPreview === null ? 'The tool reported a failure.' : null);
   return (
     <li data-testid={`failed-call-${row.toolCallId}`} className="flex flex-col gap-s1 rounded-control bg-bad-bg px-s3 py-s2">
-      <span className="t-small font-medium text-ink">{callWords(row) ?? toolLabel(row.toolName)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-s2 t-small font-medium"><CallName row={row} /></span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
       {file !== null && <code className="t-mono break-all text-ink-2">{file}</code>}
       {said !== null && <pre className="max-h-[256px] overflow-auto whitespace-pre-wrap break-words t-mono text-bad">{withoutTerminalCodes(said)}</pre>}
       <Disclosure summary="Input and output">
@@ -121,11 +126,11 @@ function toolLabel(name: string): string {
 /** The calls by tool that the words above do not tell of. */
 function otherCalls(rollup: ToolRollup): string {
   const told = new Map(Object.entries(rollup.told ?? {}));
-  const left = rollup.tools.filter((tool) => recognise(tool.name, null)?.tool !== 'myco').map((tool) => {
+  const left = rollup.tools.map((tool) => {
     const count = tool.count - (told.get(tool.name) ?? 0);
     told.delete(tool.name);
     return { name: tool.name, count };
-  });
+  }).filter((tool) => recognise(tool.name, null)?.tool !== 'myco');
   const unlisted = [...told.values()].reduce((sum, count) => sum + count, 0);
   return left.map((tool) => ({ ...tool, count: tool.name === 'other' ? tool.count - unlisted : tool.count })).filter((tool) => tool.count > 0)
     .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');

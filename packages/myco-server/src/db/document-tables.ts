@@ -8,6 +8,8 @@ export const DOCUMENT_PREVIEW_CHARS = 160;
 export const SESSION_PATHS_LIMIT = 500;
 /** Named tools retained in a catalog breakdown. */
 export const ROLLUP_TOOLS = 8;
+/** Actions of declared tools retained in a turn's breakdown: more than all of them declare together. */
+export const ROLLUP_ACTIONS = 200;
 
 /** Session-owned document catalog rows, each carrying `session_id`. */
 export const DOCUMENT_SESSION_TABLES = [
