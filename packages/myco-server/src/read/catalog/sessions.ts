@@ -19,7 +19,8 @@ import type { ProjectKey as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
 import { UNTITLED_SESSION_LABEL } from '@goondocks/myco-shared/prompt-text';
-import { relationsOf } from '../../core/lineage/relations.js';
+import { relationsOf, type Elsewhere, type SessionElsewhere } from '../../core/lineage/relations.js';
+import { elsewhereFor, ownProject } from '../related.js';
 import { isInstructionOrigin } from '../extraction-origins.js';
 import { turnLead } from '../turn-lead.js';
 
@@ -113,19 +114,19 @@ interface sessions_SessionCounts {
 interface sessions_LabelFallback {
   /** Whether the session's own row records a launch parent. */
   launched: boolean;
-  /** That launcher's title, when it is titled, held and in the same Project. */
+  /** That launcher's title, when it is titled and told to the viewer. */
   by: string | null;
-  /** Whether that launcher is not a live session of the same Project: the label then names the marker. */
+  /** Whether that launcher is not told to the viewer: the label then names the marker. */
   outside: boolean;
   /** The stored origin of the session's opening turn. */
   origin: string | null;
 }
 
-/** The fallback a read's `label_fallback` column holds; null for a titled session or a read without the column. */
-function sessions_labelFallback(stored: unknown): sessions_LabelFallback | null {
+/** The fallback a read's `label_fallback` column holds, with the launcher found in another Project where its own holds none; null for a titled session or a read without the column. */
+function sessions_labelFallback(stored: unknown, launcher?: SessionElsewhere): sessions_LabelFallback | null {
   if (typeof stored !== 'string') return null;
   const parsed = JSON.parse(stored) as { launched: number | boolean; by: string | null; outside: number | boolean; origin: string | null };
-  return { launched: parsed.launched === 1 || parsed.launched === true, by: parsed.by ?? null, outside: parsed.outside === 1 || parsed.outside === true, origin: parsed.origin ?? null };
+  return { launched: parsed.launched === 1 || parsed.launched === true, by: parsed.by ?? launcher?.title ?? null, outside: launcher === undefined && (parsed.outside === 1 || parsed.outside === true), origin: parsed.origin ?? null };
 }
 
 /** The longest label the fallback rule produces. */
@@ -147,8 +148,8 @@ function sessions_namedLabel(title: string | null, firstPrompt: string | null, a
 
 /**
  * The shared label for lists, detail, lineage, activity and related sessions. An untitled session whose row records a
- * launch parent reads "Launched by <launcher's title>", "Launched by another agent" when that launcher is an untitled
- * session of the Project, or "Launched by" the marker's words when it is not a live session there. Another agent's instruction is never a fallback title: an opening turn of origin
+ * launch parent reads "Launched by <launcher's title>", "Launched by another agent" when that launcher is untitled, or
+ * "Launched by" the marker's words when it is not told to the viewer. Another agent's instruction is never a fallback title: an opening turn of origin
  * `agent_dispatch` is passed over, and a person's first prompt still stands in.
  */
 function sessions_sessionLabel(title: string | null, firstPrompt: string | null, agent: string | null, fallback: sessions_LabelFallback | null = null): string {
@@ -175,13 +176,13 @@ function sessions_openingLead(row: Record<string, unknown>): string | null {
     { agent: sessions_text(row.agent), launched: turn.launched === 1, openingTurn: turn.id });
 }
 
-function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietBefore?: number): sessions_SessionRow {
+function sessions_toSession(row: Record<string, unknown>, projectId: string, nowMs?: number, quietBefore?: number): sessions_SessionRow {
   const open = sessions_num(row.working_since);
   const live = Number(row.live) === 1 && nowMs !== undefined && quietBefore !== undefined;
   const workingSince = open !== null && (row.ended_at == null || open > (row.ended_at as number)) ? open : null;
   const lead = sessions_openingLead(row);
   const opening = typeof row.opening_turn === 'string' ? JSON.parse(row.opening_turn) as sessions_OpeningTurn : null;
-  const relations = relationsOf(row);
+  const relations = relationsOf(row, projectId, row.elsewhere as Elsewhere | undefined);
   const fallback: sessions_LabelFallback = { launched: relations.startedBy !== null, by: sessions_text(row.launcher_title), outside: relations.startedBy?.outside === true, origin: opening?.origin ?? null };
   return {
     sessionId: row.session_id as string,
@@ -198,7 +199,7 @@ function sessions_toSession(row: Record<string, unknown>, nowMs?: number, quietB
     endedByLabel: sessions_text(row.ended_by_label),
     originPath: sessions_text(row.origin_path),
     ...relations,
-    parentReason: relations.continues === null ? null : sessions_text(row.parent_reason),
+    parentReason: relations.continues === null || relations.continues.outside ? null : sessions_text(row.parent_reason),
     memberId: sessions_text(row.member_id),
     memberLabel: sessions_text(row.member_label),
     runtimeLabel: null,
@@ -236,6 +237,8 @@ async function sessions_listProjects(db: sessions_import_RelationalStore, admitt
 
 /** Sessions ordered by presented start and session ID. Refinement can move rows between keyset pages. */
 interface sessions_SessionFilters {
+  /** The Projects a related session may be told from, as the access decision admitted them; the list's own when absent. */
+  readable?: AdmittedProjects;
   branch?: string;
   /** Sessions started at or after this instant (ms); under an activity window, sessions active at or after it. */
   since?: number;
@@ -346,8 +349,8 @@ async function sessions_selectSessions(
   const after = opts.cursor === undefined ? null : across ? sessions_import_decodeAcrossCursor(opts.cursor) : sessions_import_decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return { rows: [], cursor: null };
   const { received, working } = await sessions_import_readSessionPage(db, { scope, filters: opts, active, after, limit });
-  const merged = await sessions_withLauncherTitles(db, sessions_mergeSessionPages(received, working), (row) => row.project_id as string);
-  const rows = merged.map((row) => ({ ...sessions_toSession(row, opts.now, opts.quietBefore), projectId: row.project_id as string }));
+  const merged = await sessions_withRelated(db, opts.readable ?? (across ? scope : ownProject(scope)), sessions_mergeSessionPages(received, working), (row) => row.project_id as string);
+  const rows = merged.map((row) => ({ ...sessions_toSession(row, row.project_id as string, opts.now, opts.quietBefore), projectId: row.project_id as string }));
   // The cursor carries the same value the sort ordered by. Both columns are
   // already on the row, so this is the SQL COALESCE read back rather than a
   // second definition of it.
@@ -357,10 +360,13 @@ async function sessions_selectSessions(
 }
 
 /**
- * A page of session rows with each untitled launched session's launcher title as `launcher_title`, read after the page
- * in one statement keyed by primary key, so the page's own read never looks past its rows.
+ * A page of session rows with what each needs of the sessions it is related to: what the viewer's other Projects answer
+ * as `elsewhere`, and an untitled launched session's launcher title as `launcher_title`. Both are read after the page,
+ * in one statement each keyed by id, so the page's own read never looks past its rows.
  */
-async function sessions_withLauncherTitles<T extends Record<string, unknown>>(db: sessions_import_RelationalStore, rows: T[], projectOf: (row: T) => string): Promise<T[]> {
+async function sessions_withRelated<T extends Record<string, unknown>>(db: sessions_import_RelationalStore, readable: AdmittedProjects, page: T[], projectOf: (row: T) => string): Promise<T[]> {
+  const elsewhere = await elsewhereFor(db, readable, page, projectOf);
+  const rows = page.map((row) => { const found = elsewhere(row); return { ...row, elsewhere: found, launcher_title: found.started_by?.title ?? null }; });
   // Only a launcher the projection resolved in the row's own Project is looked up.
   const launched = rows.filter((row) => typeof row.started_by_session === 'string' && (row.title == null || String(row.title).trim() === ''));
   if (launched.length === 0) return rows;
@@ -533,11 +539,11 @@ async function sessions_sessionsWithImportedPrompts(db: sessions_import_Relation
 
 /** One session inside the scope, or null — including when the session exists under another project. */
 /** One session; given `nowMs`, marked working or not, and given its quiet instant too, live or not. */
- async function sessions_getSession(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionId: string, nowMs?: number, quietBefore?: number): Promise<(sessions_SessionRow & { publishedRevision: number; replyUnfinished: boolean }) | null> {
+ async function sessions_getSession(db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, sessionId: string, nowMs?: number, quietBefore?: number, readable: AdmittedProjects = ownProject(scope)): Promise<(sessions_SessionRow & { publishedRevision: number; replyUnfinished: boolean }) | null> {
   const stored = await readSessionDetail(db, scope.projectId, sessionId, quietBefore ?? null);
   if (stored === null) return null;
-  const [row] = await sessions_withLauncherTitles(db, [stored], () => scope.projectId);
-  return { ...sessions_toSession(row, nowMs, quietBefore), publishedRevision: stored.published_revision, replyUnfinished: stored.reply_unfinished === 1 };
+  const [row] = await sessions_withRelated(db, readable, [stored], () => scope.projectId);
+  return { ...sessions_toSession(row, scope.projectId, nowMs, quietBefore), publishedRevision: stored.published_revision, replyUnfinished: stored.reply_unfinished === 1 };
 }
 
 /** How many of each child a session holds. One statement per table rather than a join: the projections have no common key and a five-way LEFT JOIN would multiply rows. */

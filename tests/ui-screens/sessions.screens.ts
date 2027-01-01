@@ -442,10 +442,10 @@ test.describe('Sessions', () => {
         await openTable(page, viewport);
         await openSession(page);
         // Its lead was never captured here: the one marker, under the heading and in the facts, with no link.
-        await expect(page.locator('[data-started-by]')).toHaveText('Started by a session not in this Project');
+        await expect(page.locator('[data-started-by]')).toHaveText('Started by a session you can’t see here');
         await expect(page.locator('[data-started-by]').getByRole('link')).toHaveCount(0);
         const facts = (await openAbout(page)).locator('[data-facts]');
-        await expect(facts).toContainText('a session not in this Project');
+        await expect(facts).toContainText('a session you can’t see here');
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
         await facts.getByRole('link', { name: '3 sessions' }).click();
         await expect(page).toHaveURL(/\?tab=family$/);
@@ -456,7 +456,7 @@ test.describe('Sessions', () => {
         await expect(current).toContainText(OUTCOME_TITLE);
         await expect(current).toContainText('This session');
         await expect(current.getByRole('link')).toHaveCount(0);
-        await expect(lineage.getByText('A session not in this Project', { exact: true })).toBeVisible();
+        await expect(lineage.getByText('A session you can’t see here', { exact: true })).toBeVisible();
         await expect(lineage.getByRole('link')).toHaveText(['Port allocation reviewed', 'Ephemeral port test rewritten', 'Ephemeral port test finished']);
         await expect(lineage.locator('li', { hasText: 'Ephemeral port test finished' }).last()).toContainText('Started by it');
         const track = lineage.locator('[data-lane-track]').first();

@@ -32,10 +32,13 @@ function spanWords(session: FamilySession, now: number): string {
   return `${started} – ${sameDay ? clockWords(session.endedAt) : dateTimeWords(session.endedAt, now)}`;
 }
 
-function sessionLane(projectId: string, session: FamilySession, now: number, detail: string[], current = false): Lane {
+/** A family session's key: an id names one session only inside its Project. */
+export const familyKey = (session: Pick<FamilySession, 'projectId' | 'sessionId'>): string => `${session.projectId}:${session.sessionId}`;
+
+function sessionLane(session: FamilySession, now: number, detail: string[], current = false): Lane {
   return {
-    key: session.sessionId, name: session.label, ...(current ? {} : { to: sessionPagePath(projectId, session.sessionId) }),
-    detail: [...(current ? ['This session'] : []), agentName(session.agent), ...detail].join(' · '),
+    key: familyKey(session), name: session.label, ...(current ? {} : { to: sessionPagePath(session.projectId, session.sessionId) }),
+    detail: [...(current ? ['This session'] : []), ...(session.projectName === null ? [] : [session.projectName]), agentName(session.agent), ...detail].join(' · '),
     when: spanWords(session, now), start: session.startedAt,
     end: session.endedAt ?? (sessionState({ endedAt: null, lastActiveAt: session.lastActiveAt }, now).kind === 'quiet' ? session.lastActiveAt : null),
     current,
@@ -56,16 +59,16 @@ function chainEndWords(end: SessionFamily['chainEnd']): string | null {
  * The family as nested lanes from the top of its chain down: each session under the one its start named, this session
  * marked, and the page of its children under it. A lead the projection did not resolve is the marker at the top.
  */
-export function familyLanes(family: SessionFamily, children: SessionFamily['children'], projectId: string, now: number): Lane[] {
+export function familyLanes(family: SessionFamily, children: SessionFamily['children'], now: number): Lane[] {
   // Each chain step's relation is how the session below it stands to it.
   const above = (index: number): string[] => {
     const next = family.chain[index + 1];
     if (next !== undefined) return [`${RELATION_WORDS[next.relation]} ${next.session.label}`];
     return family.chainEndRelation === null || family.chainEnd !== 'outside' ? [] : [`${RELATION_WORDS[family.chainEndRelation]} ${OUTSIDE_SESSION_WORDS}`];
   };
-  const childLanes = children.map((child) => sessionLane(projectId, child.session, now, [CHILD_WORDS[child.relation]]));
-  let lane: Lane = { ...sessionLane(projectId, family.session, now, above(-1), true), lanes: childLanes };
-  family.chain.forEach((step, index) => { lane = { ...sessionLane(projectId, step.session, now, above(index)), lanes: [lane] }; });
+  const childLanes = children.map((child) => sessionLane(child.session, now, [CHILD_WORDS[child.relation]]));
+  let lane: Lane = { ...sessionLane(family.session, now, above(-1), true), lanes: childLanes };
+  family.chain.forEach((step, index) => { lane = { ...sessionLane(step.session, now, above(index)), lanes: [lane] }; });
   return family.chainEnd === 'outside' ? [{ ...outsideLane('outside'), lanes: [lane] }] : [lane];
 }
 
@@ -94,15 +97,15 @@ function FamilyBlock({ projectId, sessionId, now }: { projectId: string; session
   // Started by one session and continuing another: the lanes follow the launcher, and this line names the other.
   const continues = family.continues;
   const alsoContinues = family.startedBy !== null && continues !== null
-    && !(!continues.outside && family.chain[0]?.session.sessionId === continues.sessionId);
+    && !(!continues.outside && family.chain[0] !== undefined && familyKey(family.chain[0].session) === familyKey(continues));
   return (
     <div className="flex flex-col gap-s3 rounded-card border border-line bg-surface-1 p-s3" data-family="">
       {kept}
-      <LaneTimeline lanes={familyLanes(family, read.children, projectId, now)} label="Family" now={now} />
+      <LaneTimeline lanes={familyLanes(family, read.children, now)} label="Family" now={now} />
       {ended !== null && <p className="px-s3 t-small text-muted">{ended}</p>}
       {alsoContinues && (
         <p className="px-s3 t-small text-muted" data-family-continues="">
-          This session also continues <RelatedName projectId={projectId} related={continues!} name={relatedName(family, continues!)} />.
+          This session also continues <RelatedName related={continues!} name={relatedName(family, continues!)} />.
         </p>
       )}
       {(read.children.length > 0 || read.hasNextPage) && (
@@ -138,7 +141,7 @@ function Siblings({ projectId, sessionId, parent, now }: { projectId: string; se
 function SiblingList({ projectId, sessionId, parent, now }: { projectId: string; sessionId: string; parent: FamilySession; now: number }) {
   const read = useSessionFamily(projectId, sessionId, parent.sessionId);
   if (read.family === undefined) return read.isPending ? <LoadingState label="Loading the sessions beside this one" count={2} /> : <ErrorState error={read.error} onRetry={read.retry} />;
-  const lanes = read.children.map((child) => sessionLane(projectId, child.session, now, [CHILD_WORDS[child.relation]]));
+  const lanes = read.children.map((child) => sessionLane(child.session, now, [CHILD_WORDS[child.relation]]));
   return (
     <section aria-label="Sessions beside this one" className="flex flex-col gap-s2">
       {read.failedOn !== null && <ReadKept failed={read.failedOn} label="the sessions beside this one" onRetry={read.retry} />}
@@ -149,16 +152,16 @@ function SiblingList({ projectId, sessionId, parent, now }: { projectId: string;
 }
 
 /** A related session in words: its name linked to its page, or the marker. */
-export function RelatedName({ projectId, related, name }: { projectId: string; related: RelatedSession; name: string | null }) {
+export function RelatedName({ related, name }: { related: RelatedSession; name: string | null }) {
   if (related.outside) return <>{OUTSIDE_SESSION_WORDS}</>;
-  return <Link to={sessionPagePath(projectId, related.sessionId)} className="tap-area">{name ?? 'a session in this Project'}</Link>;
+  return <Link to={sessionPagePath(related.projectId, related.sessionId)} className="tap-area">{name ?? 'another session'}</Link>;
 }
 
 /** The name the family read gives a related session the projection resolved: from its chain, or the session it continues. */
 function relatedName(family: SessionFamily | undefined, related: RelatedSession): string | null {
   if (related.outside || family === undefined) return null;
   const named = [...family.chain.map((step) => step.session), ...(family.continued === null ? [] : [family.continued])];
-  return named.find((session) => session.sessionId === related.sessionId)?.label ?? null;
+  return named.find((session) => familyKey(session) === familyKey(related))?.label ?? null;
 }
 
 /** The line under a titled session's heading: who started it, by the family read. */
@@ -171,7 +174,7 @@ export function StartedByLine({ projectId, sessionId }: { projectId: string; ses
   const { startedBy } = read.family;
   if (startedBy === null) return null;
   return <>
-    <p className="t-small text-muted" data-started-by="">Started by <RelatedName projectId={projectId} related={startedBy} name={relatedName(read.family, startedBy)} /></p>
+    <p className="t-small text-muted" data-started-by="">Started by <RelatedName related={startedBy} name={relatedName(read.family, startedBy)} /></p>
     {read.failedOn === 'refresh' && <ReadKept failed="refresh" label="who started it" onRetry={read.retry} />}
   </>;
 }
@@ -196,8 +199,8 @@ export function FamilyFacts({ projectId, sessionId }: { projectId: string; sessi
   return (
     <>
       {read.failedOn === 'refresh' && <FactRow term="Family"><ReadKept failed="refresh" label="the family" onRetry={read.retry} /></FactRow>}
-      {family.startedBy !== null && <FactRow term="Started by"><RelatedName projectId={projectId} related={family.startedBy} name={relatedName(family, family.startedBy)} /></FactRow>}
-      {family.continues !== null && <FactRow term="Continues"><RelatedName projectId={projectId} related={family.continues} name={relatedName(family, family.continues)} /></FactRow>}
+      {family.startedBy !== null && <FactRow term="Started by"><RelatedName related={family.startedBy} name={relatedName(family, family.startedBy)} /></FactRow>}
+      {family.continues !== null && <FactRow term="Continues"><RelatedName related={family.continues} name={relatedName(family, family.continues)} /></FactRow>}
       {started !== null && <FactRow term="Started"><Link to={toFamily} className="tap-area">{started}</Link></FactRow>}
       {continuedBy !== null && <FactRow term="Continued by"><Link to={toFamily} className="tap-area">{continuedBy}</Link></FactRow>}
       {started === null && continuedBy === null && more && <FactRow term="After it"><Link to={toFamily} className="tap-area">More sessions</Link></FactRow>}

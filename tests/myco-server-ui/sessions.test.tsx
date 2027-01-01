@@ -200,22 +200,22 @@ describe('the session reading page', () => {
   };
 
   const familySession = (sessionId: string, label: string, over: Record<string, unknown> = {}) => ({
-    sessionId, label, title: label, agent: 'codex', startedAt: NOW - 2 * HOUR, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, ...over,
+    projectId: 'x', projectName: null, sessionId, label, title: label, agent: 'codex', startedAt: NOW - 2 * HOUR, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, ...over,
   });
-  /** The fixture session started by a coordinator, starting a reviewer, and continued by a later session; one sub-agent ran inside it. */
+  /** The fixture session started by a coordinator, starting a reviewer, and continued by a later session in another Project; one sub-agent ran inside it. */
   const FAMILY = {
     session: familySession('s1', 'Flaky test port collision fixed'),
-    startedBy: { outside: false, sessionId: 'coordinator' }, continues: null, continued: null,
+    startedBy: { outside: false, projectId: 'x', sessionId: 'coordinator' }, continues: null, continued: null,
     chain: [{ relation: 'started_by', session: familySession('coordinator', 'Release checks coordinated', { agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }) }],
     chainEnd: 'root', chainEndRelation: null, of: 's1',
     children: [
       { relation: 'started_by', session: familySession('reviewer', 'Port allocation reviewed', { startedAt: NOW - 90 * MINUTE }) },
-      { relation: 'continues', session: familySession('continued', 'Port fix continued', { startedAt: NOW - 80 * MINUTE, endedAt: null }) },
+      { relation: 'continues', session: familySession('continued', 'Port fix continued', { projectId: 'y', projectName: 'Website', startedAt: NOW - 80 * MINUTE, endedAt: null }) },
     ],
     cursor: null,
     threads: { rows: [{ id: 'thread-1', source: 'transcript', label: 'Explore', at: NOW - 100 * MINUTE }], more: false },
   };
-  /** A session whose lead is not a live session of this Project: the one marker, whatever the reason. */
+  /** A session whose lead its reader is not told of: the one marker, whatever the reason. */
   const OUTSIDE_FAMILY = {
     ...FAMILY, startedBy: { outside: true }, chain: [], chainEnd: 'outside', chainEndRelation: 'started_by', children: [], threads: { rows: [], more: false },
   };
@@ -285,21 +285,30 @@ describe('the session reading page', () => {
     return { transcript: primary, transcripts: [primary], segments };
   };
 
-  it('answers a lead outside this Project with the one marker and no link everywhere, and says when a session has no family', async () => {
+  it('links each related session to its page in its own Project, and names that Project where it is another one', async () => {
+    server(routes());
+    mount('/p/x/sessions/s1?tab=family');
+    const family = await screen.findByRole('list', { name: 'Family' });
+    const links = within(family).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]);
+    expect(links).toEqual([['Release checks coordinated', '/p/x/sessions/coordinator'], ['Port allocation reviewed', '/p/x/sessions/reviewer'], ['Port fix continued', '/p/y/sessions/continued']]);
+    expect(within(family).getAllByText(/Website/)).toHaveLength(1);
+  });
+
+  it('answers a lead its reader cannot see with the one marker and no link everywhere, and says when a session has no family', async () => {
     server(routes({
       '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: { outside: true } }),
       '/api/projects/x/sessions/s1/family': () => Response.json(OUTSIDE_FAMILY),
     }));
     mount('/p/x/sessions/s1?tab=family');
-    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by a session not in this Project')).toBeTruthy();
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by a session you can’t see here')).toBeTruthy();
     const family = await screen.findByRole('list', { name: 'Family' });
     expect(within(family).queryAllByRole('link')).toHaveLength(0);
-    expect(family.textContent).toContain('A session not in this Project');
-    expect(family.textContent).toContain('Started by a session not in this Project');
+    expect(family.textContent).toContain('A session you can’t see here');
+    expect(family.textContent).toContain('Started by a session you can’t see here');
     cleanup();
     mount('/p/x/sessions/s1?about=1');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
-    expect(await within(facts).findByText('a session not in this Project')).toBeTruthy();
+    expect(await within(facts).findByText('a session you can’t see here')).toBeTruthy();
     cleanup();
     server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
     mount('/p/x/sessions/s1?tab=family');

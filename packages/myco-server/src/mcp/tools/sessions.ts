@@ -70,9 +70,9 @@ function summary(row: SessionRow, counts: { prompts: number; toolCalls: number; 
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
-type SessionReader = Pick<ToolReader, 'db' | 'key' | 'now' | 'grant' | 'content' | 'family'>;
+type SessionReader = Pick<ToolReader, 'db' | 'key' | 'readable' | 'now' | 'grant' | 'content' | 'family'>;
 
-async function sessions(input: ToolInput, { db, key, now, grant, content, family: familyOf }: SessionReader): Promise<unknown> {
+async function sessions(input: ToolInput, { db, key, readable, now, grant, content, family: familyOf }: SessionReader): Promise<unknown> {
   const op = input.op ?? 'list';
   if (grant && (input.prompt_id !== undefined || input.collection !== undefined)) {
     const id = str(input.id);
@@ -83,7 +83,7 @@ async function sessions(input: ToolInput, { db, key, now, grant, content, family
   if (op === 'get') {
     const id = str(input.id);
     if (id === undefined) return failure('id is required for op: get');
-    const row = await getSession(db, key, id, now, await sessionQuietBefore({ db }, now));
+    const row = await getSession(db, key, id, now, await sessionQuietBefore({ db }, now), readable);
     if (row === null) return failure('Session not found');
     const promptId = str(input.prompt_id);
     const cursor = str(input.cursor);
@@ -129,6 +129,7 @@ async function sessions(input: ToolInput, { db, key, now, grant, content, family
   const cursor = str(input.cursor);
   if (cursor !== undefined && decodeCursor(cursor) === null) return failure('Invalid cursor; call myco_sessions with op list and no cursor to start again.');
   const page = await listSessionSummaries(db, key, {
+    readable,
     limit: typeof input.limit === 'number' ? input.limit : DEFAULT_LIMIT,
     cursor,
     branch: str(input.branch),

@@ -32,7 +32,7 @@ export interface SessionRow {
   endedBy: string | null;
   endedByLabel: string | null;
   originPath: string | null;
-  /** The session that started this one, by its own start: a live session of this Project, or the marker for one that is not. */
+  /** The session that started this one, by its own start: a live session its reader may be told of, in whichever Project, or the marker. */
   startedBy: RelatedSession | null;
   /** The session this one continues under a new id, the same way, and the continuation's recorded reason. */
   continues: RelatedSession | null;

@@ -1,6 +1,7 @@
 /**
  * The session reads a person waits on, and the turn writes a working session makes, cost the same on D1 when a
- * Deployment holds ten times the sessions; and a session's plans page in order.
+ * Deployment holds ten times the sessions; so do the family of a session with that many children in several Projects, and
+ * a list naming leads in others; and a session's plans page in order.
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -10,6 +11,7 @@ import {
   sessions_listSessions as listSessions,
   sessions_listSessionsAcross as listSessionsAcross,
 } from '@myco-server-worker/read/catalog/sessions.js';
+import { familyChildren } from '@myco-server-worker/db/lineage/family.js';
 import { listSessionArtifacts } from '@myco-server-worker/read/session-artifacts.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
@@ -24,15 +26,15 @@ async function setup(db: RelationalStore) {
   await eachUnit(db, 0, WORKING, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,working_since,holds_content)
     SELECT 'proj_0','working-'||i,'m_0','mt_0',?3,?3,'codex',?3,?3,1 FROM n`, NOW - MINUTE);
   await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
-    VALUES('proj_0','reported','m_0','mt_0',1,1,1,2)`).run();
+    VALUES('proj_0','reported','m_0','mt_0',1,1,1,2),('proj_0','lead','m_0','mt_0',1,1,1,2)`).run();
 }
 
-/** Each unit is one ended session, older than every unit before it, in one of two Projects, an event it stored, and one artifact it reported. */
+/** Each unit is one ended session that `lead` started, older than every unit before it, in one of two Projects, an event it stored, and one artifact it reported. */
 async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,ingest_nonce)
     SELECT 'proj_'||(i%2),'event-'||i,'s-'||i,'mt_0','notification','cli','{}','hash',1,1,'nonce-'||i FROM n`);
-  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,started_at,ended_at,title,holds_content)
-    SELECT 'proj_'||(i%2),'s-'||i,'m_'||(i%4),'mt_'||(i%8),?3-(i+1)*?4,?3-(i+1)*?4,'claude-code','main',?3-(i+1)*?4,?3-(i+1)*?4+1,'title '||i,1 FROM n`, NOW, MINUTE);
+  await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,branch,launch_parent_session_id,started_at,ended_at,title,holds_content)
+    SELECT 'proj_'||(i%2),'s-'||i,'m_'||(i%4),'mt_'||(i%8),?3-(i+1)*?4,?3-(i+1)*?4,'claude-code','main','lead',?3-(i+1)*?4,?3-(i+1)*?4+1,'title '||i,1 FROM n`, NOW, MINUTE);
   await eachUnit(db, from, to, `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
     SELECT 'proj_'||(i%2),'empty-'||i,'mt_0',?3,?3,?3,?3 FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO session_artifacts(project_id,id,session_id,kind,artifact_id,url,author,reported_at)
@@ -54,6 +56,16 @@ it('pages, windows and turns a session at the same D1 cost as the Deployment\'s 
         const next = await listSessions(db, { projectId: 'proj_0' }, { limit: 50, cursor: first.cursor!, fidelity: 'any' });
         expect(next.rows).toHaveLength(50);
         expect(next.rows.some((row) => first.rows.some((seen) => seen.sessionId === row.sessionId))).toBe(false);
+      } },
+      { name: 'sessions of every Project, naming leads in others', run: async (db) => {
+        const { rows } = await listSessionsAcross(db, { kind: 'unrestricted' }, { limit: 50, fidelity: 'any' });
+        expect(rows.filter((row) => row.projectId === 'proj_1' && row.startedBy !== null).map((row) => row.startedBy)[0]).toEqual({ outside: false, projectId: 'proj_0', sessionId: 'lead' });
+      } },
+      { name: 'first and last children of a lead, across Projects', run: async (db) => {
+        const page = async (from: { at: number; sessionId: string; projectId: string } | null) =>
+          (await familyChildren(db, { kind: 'unrestricted' }, { project: 'proj_0', parent: 'lead', quiet: null, limit: 20, from })).map((child) => child.project_id);
+        expect(new Set(await page(null))).toEqual(new Set(['proj_0', 'proj_1']));
+        expect(await page({ at: NOW - 3 * MINUTE, sessionId: 's-2', projectId: 'proj_0' })).toEqual(['proj_0', 'proj_1']);
       } },
       { name: 'reported artifacts page', run: async (db, { store, restart }) => {
         const first = await listSessionArtifacts(store, { projectId: 'proj_0' }, 'reported', { limit: 2 });

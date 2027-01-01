@@ -133,7 +133,7 @@ it('lists each key\'s reports as detail and never lets one decide a session\'s f
   await publishFixture(f.e, NOW);
   const other = await f.issue('Other sender');
   const family = async () => {
-    const read = (await sessionFamily(unmasked(f.e.db), { projectId: 'proj_1' }, 'worker', { quietBefore: null })) as SessionFamily;
+    const read = (await sessionFamily(unmasked(f.e.db), { projectId: 'proj_1' }, { kind: 'named', projectIds: ['proj_1'] }, 'worker', { quietBefore: null })) as SessionFamily;
     return { startedBy: read.startedBy, continues: read.continues, chain: read.chain, chainEnd: read.chainEnd };
   };
   const none = { startedBy: null, continues: null, chain: [], chainEnd: 'root' as const };

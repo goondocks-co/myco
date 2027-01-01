@@ -112,7 +112,7 @@ describe('the retained read verbs in a joined project with no 1.4 vault', () => 
     expect((await read('session', ['sess-lead'], rig.fetch)).stdout).toMatch(/Family:\n {2}Started: +.+ \(sess-worker\)/);
     expect((await read('session', ['sess-prior'], rig.fetch)).stdout).toMatch(/Family:\n {2}Continued by: +.+ \(sess-worker\)/);
     const orphan = await read('session', ['sess-orphan'], rig.fetch);
-    expect(orphan.stdout).toMatch(/Family:\n {2}Started by: +a session not in this Project/);
+    expect(orphan.stdout).toMatch(/Family:\n {2}Started by: +a session you can’t see here/);
     expect(orphan.stdout).not.toContain('sess-never-captured');
     // A Deployment that does not answer the family still shows the session's facts.
     const noFamily: FetchLike = async (input, init) => (typeof init?.body === 'string' && init.body.includes('"collection":"family"')

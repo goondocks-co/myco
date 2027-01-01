@@ -25,9 +25,9 @@ const tool = async (reader: RouteTarget, session: string, args: Record<string, u
 /** What a family says about where it came from, without the session's own facts. */
 const lineageOf = (family: SessionFamily) => ({ startedBy: family.startedBy, continues: family.continues, chain: family.chain, chainEnd: family.chainEnd, chainEndRelation: family.chainEndRelation });
 
-/** One family read through the page's route and the tool, with the same rows; reports never decide a relation; and a lead not in this Project is the one marker for every reader. */
+/** One family read through the page's route and the tool, with the same rows; reports never decide a relation; and a lead its reader may not be told of is the one marker. */
 export const sessionFamilyParity: ParityScenario = {
-  name: 'session family: page and tool read one family, reports decide nothing, a lead outside the Project is one marker',
+  name: 'session family: page and tool read one family, reports decide nothing, a lead is named to whoever may read it, in any Project, and is one marker to anybody else',
   async run(target) {
     const stamp = Date.now();
     const id = (name: string) => `parity-family-${name}-${stamp}`;
@@ -44,7 +44,7 @@ export const sessionFamilyParity: ParityScenario = {
     const ownerHeaders = target.ownerHeaders();
     const leaf = await route(target, ownerHeaders, id('leaf'));
     expect({ ...lineageOf(leaf), children: leaf.children, cursor: leaf.cursor }).toEqual({
-      startedBy: { outside: false, sessionId: id('mid') }, continues: null,
+      startedBy: { outside: false, projectId: target.projectId, sessionId: id('mid') }, continues: null,
       chain: [
         { relation: 'started_by', session: expect.objectContaining({ sessionId: id('mid') }) },
         { relation: 'started_by', session: expect.objectContaining({ sessionId: id('root') }) },
@@ -88,7 +88,7 @@ export const sessionFamilyParity: ParityScenario = {
     expect((await owner(target, `/api/telemetry/keys/${issued.body.id}/revoke`, { method: 'POST', body: '{}' })).body).toEqual({ revoked: true });
     expect(await Promise.all(['mid', 'leaf'].map((name) => route(target, ownerHeaders, id(name))))).toEqual(before);
 
-    // Three leads that are not live sessions of this Project: one in another Project, one deleted, one never captured.
+    // Three leads a member of this Project alone cannot be told of: one in another Project, one deleted, one never captured.
     const elsewhere = await createProject(target, 'Family elsewhere');
     await start('foreign', stamp + 4, {}, elsewhere);
     await start('doomed', stamp + 4);
@@ -107,7 +107,7 @@ export const sessionFamilyParity: ParityScenario = {
       ];
       const answers: unknown[] = [];
       for (const [name, lead] of Object.entries(leads)) {
-        for (const reader of readers) {
+        for (const reader of readers.filter((one) => name !== 'foreign' || one.name === 'member')) {
           const first = await route(target, reader.page, id(`by-${name}`), '?limit=1');
           const next = await route(target, reader.page, id(`by-${name}`), `?limit=1&cursor=${encodeURIComponent(first.cursor!)}`);
           const viaTool = await tool(reader.tool, id(`by-${name}`), { limit: 1 });
@@ -121,6 +121,13 @@ export const sessionFamilyParity: ParityScenario = {
           answers.push(lineageOf(first), lineageOf(next));
         }
       }
+      // Whoever reads both Projects is told of the one in the other, by the page and the tool, from both ends.
+      const told = await route(target, ownerHeaders, id('by-foreign'));
+      const above = { projectId: elsewhere, sessionId: id('foreign') };
+      expect([told.startedBy, told.chain.map(({ session: { projectId, sessionId } }) => ({ projectId, sessionId }))]).toEqual([{ outside: false, ...above }, [above]]);
+      expect(await tool(target, id('by-foreign'))).toEqual(told);
+      const below = await fetch(`${target.url}/api/projects/${elsewhere}/sessions/${id('foreign')}/family`, { headers: ownerHeaders }).then((r) => r.json()) as SessionFamily;
+      expect(below.children.map(({ session: { projectId, sessionId } }) => ({ projectId, sessionId }))).toEqual([{ projectId: target.projectId, sessionId: id('by-foreign') }]);
       // Every reason and every reader gets the same answer.
       expect(new Set(answers.map((answer) => JSON.stringify(answer)))).toEqual(new Set([JSON.stringify({ startedBy: { outside: true }, continues: null, chain: [], chainEnd: 'outside', chainEndRelation: 'started_by' })]));
     } finally {

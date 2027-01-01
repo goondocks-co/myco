@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ProjectKey } from '../scope.js';
+import type { AdmittedProjects, ProjectKey } from '../scope.js';
+import { elsewhereFor, ownProject } from '../related.js';
 import { readActivityPage, type ActivityKey } from '../../db/activity/feed.js';
 import { ACTIVITY_KINDS, type ActivityKind } from '../../db/activity/schema.js';
 import { sessions_labelFallback, sessions_sessionLabel } from './sessions.js';
@@ -54,18 +55,19 @@ function activity_decodeCursor(text: string): ActivityKey | null {
  * shows it. Every unedited record keeps its place, so later pages neither repeat nor drop one. A session's line
  * carries the label the session list shows; a deleted session and its plans are not listed.
  */
-async function activity_activityFeed(db: RelationalStore, scope: ProjectKey, opts: { limit?: number; cursor?: string } = {}): Promise<activity_FeedPage | null> {
+async function activity_activityFeed(db: RelationalStore, scope: ProjectKey, opts: { limit?: number; cursor?: string; readable?: AdmittedProjects } = {}): Promise<activity_FeedPage | null> {
   const { limit: requested } = opts;
   const limit = requested === undefined || !Number.isSafeInteger(requested) || requested < 1 ? activity_DEFAULT_FEED : Math.min(requested, activity_MAX_FEED);
   const after = opts.cursor === undefined ? null : activity_decodeCursor(opts.cursor);
   if (opts.cursor !== undefined && after === null) return null;
   const page = await readActivityPage(db, { projectId: scope.projectId, after, limit });
   const shown = page.rows.slice(0, limit);
+  const launcher = await elsewhereFor(db, opts.readable ?? ownProject(scope), [...page.sessions.values()].filter((label) => label.label_fallback !== null), () => scope.projectId);
   const items = shown.map((row): activity_FeedItem => {
     const label = row.kind === 'session' ? page.sessions.get(row.source_id) : undefined;
     return {
       type: row.kind, id: row.source_id, at: row.sort_at, sessionId: row.session_id,
-      summary: row.kind === 'session' ? sessions_sessionLabel(label?.title ?? null, label?.first_prompt ?? null, label?.agent ?? null, sessions_labelFallback(label?.label_fallback))
+      summary: row.kind === 'session' ? sessions_sessionLabel(label?.title ?? null, label?.first_prompt ?? null, label?.agent ?? null, sessions_labelFallback(label?.label_fallback, label && launcher(label).started_by))
         : row.preview ?? '',
     };
   });

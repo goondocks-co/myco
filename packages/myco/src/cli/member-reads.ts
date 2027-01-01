@@ -25,7 +25,7 @@ import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { membershipProblem, openDeployment, ROUTE_MISSING, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 import type { MemberReadVerb } from './member-verbs.js';
-import { OUTSIDE_SESSION_WORDS, type RelatedSession, type SessionFamily } from '@goondocks/myco-shared/session-family';
+import { OUTSIDE_SESSION_WORDS, type FamilySession, type RelatedSession, type SessionFamily } from '@goondocks/myco-shared/session-family';
 
 export { MEMBER_READ_VERBS, isMemberReadVerb, type MemberReadVerb } from './member-verbs.js';
 
@@ -148,13 +148,16 @@ interface SessionSummary {
 
 interface SessionPage { sessions: SessionSummary[]; cursor: string | null }
 
+/** A family session by its label and id, with its Project where that is another one. */
+const sessionWords = (session: FamilySession): string => `${session.label} (${session.sessionId}${session.projectName === null ? '' : `, in ${session.projectName}`})`;
+
 /** The family's lines under a session's facts; none for a session with no relation and no sub-agent. */
 function familyLines(family: SessionFamily): string[] {
   const named = (related: RelatedSession): string => {
     if (related.outside) return OUTSIDE_SESSION_WORDS;
     const found = [...family.chain.map((step) => step.session), ...(family.continued === null ? [] : [family.continued])]
-      .find((session) => session.sessionId === related.sessionId);
-    return found === undefined ? related.sessionId : `${found.label} (${related.sessionId})`;
+      .find((session) => session.sessionId === related.sessionId && session.projectId === related.projectId);
+    return found === undefined ? related.sessionId : sessionWords(found);
   };
   const lines: string[] = [];
   if (family.startedBy !== null) lines.push(`  Started by:   ${named(family.startedBy)}`);
@@ -163,7 +166,7 @@ function familyLines(family: SessionFamily): string[] {
     const end = family.chainEnd === 'loop' ? '; they name each other, each shown once' : family.chainEnd === 'depth' ? '; more lead to these' : '';
     lines.push(`  Above it:     ${count(family.chain.length, 'session')}${end}`);
   }
-  for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:     ' : 'Continued by:'} ${child.session.label} (${child.session.sessionId})`);
+  for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:     ' : 'Continued by:'} ${sessionWords(child.session)}`);
   if (family.cursor !== null) lines.push('  …and more sessions after it');
   const threads = family.threads?.rows.length ?? 0;
   if (threads > 0) lines.push(`  Sub-agents:   ${threads}${family.threads?.more ? ' or more' : ''} inside it`);
