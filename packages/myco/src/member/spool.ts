@@ -14,7 +14,7 @@ import { settlePromptRecall } from './prompt-context.js';
  * (`_memberProtocol`, `_blobSource`) that never reach the wire; blob bytes are
  * never spooled — the drain re-reads them from the staged source.
  */
-import { GIT_AT_TURN_END_FEATURE, planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, STARTED_WITH_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
+import { FEATURE_FIELDS, GIT_AT_TURN_END_FEATURE, planTextRefusal, type MemberFeature } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -209,6 +209,15 @@ export function toWire(record: SpoolRecord): MemberEnvelope {
   const out: Record<string, unknown> = {};
   for (const field of WIRE_FIELDS) out[field] = record[field];
   return out as unknown as MemberEnvelope;
+}
+
+/** An event's payload without the optional fields its Deployment has not said it takes. */
+function admittedPayload({ kind, payload }: MemberEnvelope, advertised: (feature: MemberFeature) => boolean): MemberEnvelope['payload'] {
+  const kept = { ...payload };
+  for (const [feature, { kinds, field }] of Object.entries(FEATURE_FIELDS)) {
+    if (kept[field] !== undefined && (kinds as readonly string[]).includes(kind) && !advertised(feature as MemberFeature)) delete kept[field];
+  }
+  return kept;
 }
 
 /** What a report says of a path it could not hold to the member root: the check refuses a link out, a component it could not read, and one that is not a directory alike. */
@@ -1121,30 +1130,9 @@ export class MemberSpool {
         const wire = toWire(record);
         const key = record._blobSource && uploaded.get(record._blobSource.sha256);
         if (key && wire.payload.blob !== key) wire.payload = { ...wire.payload, blob: key };
-        if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, PROJECT_NAME_FEATURE)) {
-          const { projectName: _projectName, ...payload } = wire.payload;
-          wire.payload = payload;
-        }
-        if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, LAUNCH_PARENT_FEATURE)) {
-          const { launchParentSessionId: _launchParentSessionId, ...payload } = wire.payload;
-          wire.payload = payload;
-        }
-        if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, STARTED_WITH_FEATURE)) {
-          const { startedWith: _startedWith, ...payload } = wire.payload;
-          wire.payload = payload;
-        }
+        wire.payload = admittedPayload(wire, (feature) => featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, feature));
         // A session another member captured is not named to the Deployment as this one's parent.
         if (wire.kind === 'session.start') wire.payload = withoutOthersSessions(wire.payload, (id) => !this.carries(activeClient, [id]));
-        if ((wire.kind === 'tool.use' || wire.kind === 'tool.failure')
-          && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, TOOL_RESULT_REASON_FEATURE)) {
-          const { resultReason: _resultReason, ...payload } = wire.payload;
-          wire.payload = payload;
-        }
-        if (wire.kind === 'tool.use' && wire.payload.mycoResult !== undefined
-          && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, MYCO_TOOL_RESULT_FEATURE)) {
-          const { mycoResult: _mycoResult, ...payload } = wire.payload;
-          wire.payload = payload;
-        }
         const outcome = await activeClient.postEvent(wire, clippedRequestBudget(budget, now()), this);
         result.sent += 1;
         switch (outcome.class) {

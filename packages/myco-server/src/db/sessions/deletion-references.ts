@@ -9,6 +9,11 @@ export const SESSION_REDACTIONS = new Map(TABLE_DECLARATIONS.flatMap(({ table, s
   return actions.length === 0 ? [] : [[table, actions] as const];
 }));
 
+/** The columns of `table` that a deletion sets to null in the commit that accepts it, as the table declares them. */
+export const clearedAtAcceptance = (table: string): string[] => TABLE_DECLARATIONS.filter(declared => declared.table === table).flatMap(({ sessionDeletion }) =>
+  sessionDeletion.kind === 'actions' ? sessionDeletion.actions.flatMap(action =>
+    action.kind === 'redact' && action.at === 'acceptance' ? Object.entries(action.columns).flatMap(([column, value]) => value === null ? [column] : []) : []) : []);
+
 export const SESSION_REMOVALS = new Map(TABLE_DECLARATIONS.flatMap(({ table, sessionDeletion }) => {
   const references = sessionDeletion.kind === 'actions' ? sessionDeletion.actions.flatMap(action =>
     action.kind === 'removeReferences' ? action.references : []) : [];

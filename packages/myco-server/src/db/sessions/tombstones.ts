@@ -1,5 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, readSet, write, type Bound } from '../index.js';
+import { read, readSet, write } from '../index.js';
+import { clearedAtAcceptance } from './deletion-references.js';
 
 const tombstoned = read<[project: string, sessions: string], { session_id: string }>({ name: 'tombstone.among', sql:
   'SELECT t.session_id FROM json_each(?2) s CROSS JOIN session_tombstones t ON t.project_id=?1 AND t.session_id=s.value' });
@@ -29,17 +30,8 @@ export async function isTombstoned(db: RelationalStore, projectId: string, sessi
   return rows.length === 1;
 }
 
-const clearOwnFacts = write<[project: string, session: string]>({ name: 'tombstone.clearSessionFacts', sql:
-  `UPDATE sessions SET title=NULL,summary=NULL,titled_at=NULL,titled_by=NULL
-    WHERE project_id=?1 AND session_id=?2 AND (title IS NOT NULL OR summary IS NOT NULL OR titled_at IS NOT NULL OR titled_by IS NOT NULL)` });
-const clearDeletedParents = write<[project: string, sessions: string]>({ name: 'tombstone.clearDeletedParents', sql:
-  `UPDATE sessions SET parent_session_id=NULL,parent_reason=NULL,launch_parent_session_id=NULL
-    WHERE project_id=?1 AND session_id IN (SELECT value FROM json_each(?2))
-      AND (parent_session_id IS NOT NULL OR parent_reason IS NOT NULL OR launch_parent_session_id IS NOT NULL)
-      AND EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id=sessions.project_id AND t.session_id=sessions.session_id)` });
-
-/** The deleted session's own display facts and parent links, cleared at acceptance. */
-export const sessionFactsCleared = (projectId: string, sessionId: string): Bound[] => [
-  clearOwnFacts.bind(projectId, sessionId),
-  clearDeletedParents.bind(projectId, JSON.stringify([sessionId])),
-];
+const CLEARED = clearedAtAcceptance('sessions');
+/** The deleted session's own words and the sessions it names, cleared at acceptance. */
+export const sessionFactsCleared = write<[project: string, session: string]>({ name: 'tombstone.clearSessionFacts', sql:
+  `UPDATE sessions SET ${CLEARED.map(column => `${column}=NULL`).join(',')}
+    WHERE project_id=?1 AND session_id=?2 AND (${CLEARED.map(column => `${column} IS NOT NULL`).join(' OR ')})` });

@@ -10,7 +10,7 @@ import { JOIN_PATH as SERVER_JOIN_PATH } from '@myco-server-worker/constants.js'
 import { ENROLLMENT_KEY_PATTERN as SERVER_ENROLLMENT_KEY_PATTERN } from '@myco-server-worker/auth/enrollment.js';
 import { CHANNELS as SERVER_CHANNELS, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
 import { KINDS, kindSpec, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
-import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, STARTED_WITH_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS } from '@goondocks/myco-shared/member-protocol';
+import { FEATURE_FIELDS, FEATURE_KINDS, MEMBER_KINDS } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
 import { ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT, MEMBER_CODES, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, PROTOCOL_HEADER, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
 import { BOUNDS, OUTBOUND_CHANNELS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
@@ -46,14 +46,16 @@ const BOUND_FIELDS: Record<keyof typeof BOUNDS, [string, string] | [string, stri
  * and its exactly-one, at-most-one and further field pairs; and the kinds a member ships.
  * A kind a Deployment does not know is held rather than dropped, so a member
  * shipping one before its Deployment knows it holds that session's capture. A record outside any of them is
- * refused `invalid_field` and dropped, never held. A member that widens one of
+ * refused `invalid_field` and dropped, never held. One with a field the
+ * Deployment does not know is held, and the session's later events with it, so a field
+ * added to a kind goes in `FEATURE_FIELDS`, never in `optional`. A member that widens one of
  * these, or a worker that adds a required field, would have its records
  * dropped by the other side at the same protocol, so the change is a member
  * protocol bump and a new row here, never an edit of an existing row.
  *
  * A protocol row also admits ADVERTISED kinds and optional fields. A field
  * shipped only to an advertising Deployment has its feature, kind, optional
- * status and enum values pinned separately in `featureFields`; the base
+ * status and bound pinned separately in `featureFields`; the base
  * required-field pins still cover it. An advertised kind
  * (`featureKinds`): a kind the worker names as a feature on every answer, and
  * a member ships only to a Deployment that names it. No member at the row's
@@ -70,43 +72,46 @@ const FINAL_SHAPE_BY_PROTOCOL: Record<number, { memberKinds: readonly string[]; 
     featureKinds: ['context.delivered', 'turn'],
     featureFields: {
       'launch-parent': {
-        'session.start': { launchParentSessionId: { required: false, enums: null } },
+        'session.start': { launchParentSessionId: { required: false, bound: { type: 'sessionId' } } },
       },
       'myco-tool-result': {
         'tool.use': { mycoResult: { required: false, bound: { type: 'mycoResult', maxBytes: 8192 } } },
+      },
+      'project-name': {
+        'session.start': { projectName: { required: false, bound: { type: 'string', max: 200 } } },
       },
       'started-with': {
         'session.start': { startedWith: { required: false, bound: { type: 'stringArray', maxItems: 8, maxItem: 256 } } },
       },
       'tool-result-reason': {
-        'tool.failure': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
-        'tool.use': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
+        'tool.failure': { resultReason: { required: false, bound: { type: 'enum', values: ['reported', 'no_result', 'pending_limit'] } } },
+        'tool.use': { resultReason: { required: false, bound: { type: 'enum', values: ['reported', 'no_result', 'pending_limit'] } } },
       },
     },
     channels: ['cli', 'http', 'import'],
     kinds: {
-      'attachment': { required: ['attachmentId', 'blob'], enums: {} },
-      'compaction.post': { required: [], enums: {}, atMostOne: ['summary', 'blob'] },
-      'context.delivered': { sourceKeys: ['renderedToolCallKey'], required: [], enums: {
+      'attachment': { required: ['attachmentId', 'blob'], optional: ['description', 'originPath', 'promptId'], enums: {} },
+      'compaction.post': { required: [], optional: ['blob', 'summary', 'trigger'], enums: {}, atMostOne: ['summary', 'blob'] },
+      'context.delivered': { sourceKeys: ['renderedToolCallKey'], required: [], optional: ['answerId', 'receiptId', 'renderedIn', 'renderedScheme', 'renderedScopeReason', 'renderedToolCallKey', 'sessionRecord'], enums: {
         renderedScheme: ['claude-v1', 'codex-turn-v1', 'hook-mint-v1', 'legacy-v1', 'member-transcript-v1', 'offset-v1', 'stamp-or-offset-v1'],
         renderedScopeReason: ['absent_key', 'scheme', 'steering', 'transcript_only'], sessionRecord: ['plan-nudge'] },
         pairs: [{ fields: ['receiptId', 'answerId', 'sessionRecord'], rule: 'at-least-one' }, { fields: ['renderedIn', 'renderedScopeReason'], rule: 'exactly-one' }] },
-      'compaction.pre': { required: [], enums: {}, atMostOne: ['summary', 'blob'] },
-      'error': { required: ['message'], enums: {} },
-      'notification': { required: ['message'], enums: {} },
-      'plan': { required: ['planKey'], enums: { source: ['path', 'save', 'tag'], status: ['abandoned', 'active', 'completed', 'in_progress'] }, exactlyOne: ['content', 'blob'] },
-      'prompt': { required: ['origin', 'promptId'], enums: { origin: ['agent_dispatch', 'hook_injected', 'system', 'unknown', 'user'] }, exactlyOne: ['text', 'blob'] },
-      'response': { required: ['responseId'], enums: {}, exactlyOne: ['text', 'blob'] },
-      'session.end': { required: [], enums: {} },
-      'session.start': { required: ['agent'], enums: {} },
-      'stop.failure': { required: [], enums: {} },
-      'subagent.start': { required: ['subagentId'], enums: {} },
-      'subagent.stop': { required: ['subagentId'], enums: {} },
-      'task.completed': { required: [], enums: {} },
-      'tool.failure': { required: ['errorMessage', 'success', 'toolCallId', 'toolName'], enums: {}, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'] },
-      'tool.use': { required: ['success', 'toolCallId', 'toolName'], enums: {}, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'] },
-      'transcript.segment': { required: ['baseOffset', 'blob', 'length', 'transcriptId'], enums: { role: ['primary', 'subagent'] } },
-      'turn': { required: ['phase'], enums: { phase: ['end', 'start'] } },
+      'compaction.pre': { required: [], optional: ['blob', 'summary', 'trigger'], enums: {}, atMostOne: ['summary', 'blob'] },
+      'error': { required: ['message'], optional: ['data', 'level'], enums: {} },
+      'notification': { required: ['message'], optional: ['data', 'level'], enums: {} },
+      'plan': { required: ['planKey'], optional: ['blob', 'content', 'originPath', 'promptId', 'source', 'status', 'tags', 'title'], enums: { source: ['path', 'save', 'tag'], status: ['abandoned', 'active', 'completed', 'in_progress'] }, exactlyOne: ['content', 'blob'] },
+      'prompt': { required: ['origin', 'promptId'], optional: ['blob', 'claim', 'notice', 'originSessionId', 'parentPromptId', 'promptKeyHash', 'promptKind', 'sourceKey', 'sourceRecord', 'sourceThread', 'text', 'threadId', 'threadLabel'], enums: { origin: ['agent_dispatch', 'hook_injected', 'system', 'unknown', 'user'] }, exactlyOne: ['text', 'blob'] },
+      'response': { required: ['responseId'], optional: ['blob', 'promptId', 'text'], enums: {}, exactlyOne: ['text', 'blob'] },
+      'session.end': { required: [], optional: ['branch', 'dirty', 'endedAt', 'headSha', 'summary', 'title'], enums: {} },
+      'session.start': { required: ['agent'], optional: ['branch', 'headSha', 'originPath', 'parentReason', 'parentSessionId', 'startedAt'], enums: {} },
+      'stop.failure': { required: [], optional: ['data', 'message'], enums: {} },
+      'subagent.start': { required: ['subagentId'], optional: ['agentType', 'parentPromptId'], enums: {} },
+      'subagent.stop': { required: ['subagentId'], optional: ['agentType', 'parentPromptId'], enums: {} },
+      'task.completed': { required: [], optional: ['data', 'message'], enums: {} },
+      'tool.failure': { required: ['errorMessage', 'success', 'toolCallId', 'toolName'], optional: ['blob', 'canopyInjectionTokens', 'durationMs', 'filesAffected', 'input', 'mycoOp', 'mycoTool', 'nested', 'output', 'outputBlob', 'promptId', 'reportedError'], enums: {}, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'] },
+      'tool.use': { required: ['success', 'toolCallId', 'toolName'], optional: ['blob', 'canopyInjectionTokens', 'durationMs', 'filesAffected', 'input', 'mycoOp', 'mycoTool', 'nested', 'output', 'outputBlob', 'promptId', 'reportedError'], enums: {}, exactlyOne: ['input', 'blob'], atMostOne: ['output', 'outputBlob'] },
+      'transcript.segment': { required: ['baseOffset', 'blob', 'length', 'transcriptId'], optional: ['agent', 'headHash', 'originPath', 'role'], enums: { role: ['primary', 'subagent'] } },
+      'turn': { required: ['phase'], optional: ['branch', 'dirty', 'headSha', 'promptId'], enums: { phase: ['end', 'start'] } },
     },
   },
 };
@@ -115,34 +120,20 @@ const FINAL_SHAPE_BY_PROTOCOL: Record<number, { memberKinds: readonly string[]; 
 function finalShape(): unknown {
   const kinds = Object.fromEntries([...KINDS].sort((a, b) => a.name.localeCompare(b.name)).map((spec) => {
     const required = Object.entries(spec.fields).filter(([, f]) => f.required === true).map(([field]) => field).sort();
+    const featured = Object.values(FEATURE_FIELDS).filter(({ kinds: carried }) => (carried as readonly string[]).includes(spec.name)).map(({ field }) => field);
+    const optional = Object.entries(spec.fields).filter(([field, f]) => f.required !== true && !featured.includes(field)).map(([field]) => field).sort();
     const enums = Object.fromEntries(Object.entries(spec.fields)
-      .filter(([field]) => !(field === 'resultReason' && (spec.name === 'tool.failure' || spec.name === 'tool.use')))
+      .filter(([field]) => !featured.includes(field))
       .flatMap(([field, f]) => (f.bound.type === 'enum' ? [[field, [...f.bound.values].sort()] as const] : []))
       .sort(([a], [b]) => a.localeCompare(b)));
     const sourceKeys = Object.entries(spec.fields).filter(([, field]) => field.bound.type === 'sourceKey').map(([name]) => name).sort();
-    return [spec.name, { ...(sourceKeys.length ? { sourceKeys } : {}), required, enums, ...(spec.exactlyOne ? { exactlyOne: [...spec.exactlyOne] } : {}), ...(spec.atMostOne ? { atMostOne: [...spec.atMostOne] } : {}), ...(spec.pairs ? { pairs: spec.pairs.map((p) => ({ fields: [...p.fields], rule: p.rule })) } : {}) }];
+    return [spec.name, { ...(sourceKeys.length ? { sourceKeys } : {}), required, optional, enums, ...(spec.exactlyOne ? { exactlyOne: [...spec.exactlyOne] } : {}), ...(spec.atMostOne ? { atMostOne: [...spec.atMostOne] } : {}), ...(spec.pairs ? { pairs: spec.pairs.map((p) => ({ fields: [...p.fields], rule: p.rule })) } : {}) }];
   }));
-  const launchParent = kindSpec('session.start')?.fields.launchParentSessionId;
-  const mycoResult = kindSpec('tool.use')?.fields.mycoResult;
-  const startedWith = kindSpec('session.start')?.fields.startedWith;
-  const featureFields = {
-    [STARTED_WITH_FEATURE]: {
-      'session.start': { startedWith: startedWith === undefined ? null : { required: startedWith.required === true, bound: startedWith.bound } },
-    },
-    [MYCO_TOOL_RESULT_FEATURE]: {
-      'tool.use': { mycoResult: mycoResult === undefined ? null : { required: mycoResult.required === true, bound: mycoResult.bound } },
-    },
-    [LAUNCH_PARENT_FEATURE]: {
-      'session.start': { launchParentSessionId: launchParent === undefined ? null : { required: launchParent.required === true, enums: launchParent.bound.type === 'enum' ? [...launchParent.bound.values].sort() : null } },
-    },
-    [TOOL_RESULT_REASON_FEATURE]: Object.fromEntries(['tool.failure', 'tool.use'].map(kind => {
-      const field = kindSpec(kind)?.fields.resultReason;
-      return [kind, { resultReason: field === undefined ? null : {
-        required: field.required === true,
-        enums: field.bound.type === 'enum' ? [...field.bound.values].sort() : null,
-      } }];
-    })),
-  };
+  const featureFields = Object.fromEntries(Object.entries(FEATURE_FIELDS).map(([feature, { kinds: carried, field: name }]) => [feature,
+    Object.fromEntries(carried.map(kind => {
+      const field = kindSpec(kind)?.fields[name];
+      return [kind, { [name]: field === undefined ? null : { required: field.required === true, bound: field.bound } }];
+    }))]));
   return { channels: [...SERVER_CHANNELS].sort(), kinds, featureFields };
 }
 

@@ -254,13 +254,15 @@ describe('a session\'s family', () => {
     expect(await ends()).toEqual([null, []]);
   });
 
-  it('keeps a surviving child\'s start fact when its lead is deleted, hides deleted children, and answers 404 for absent sessions', async () => {
+  it('clears a deleted session\'s words, keeps a surviving child\'s start fact, hides deleted children, and answers 404 for absent sessions', async () => {
     const { add, read, shape, sqlite, db, get } = await family();
     add('proj_1', 'grandparent', 0);
     add('proj_1', 'middle', 1, { launch: 'grandparent', continues: 'grandparent', reason: 'fork' });
     add('proj_1', 'child', 2, { launch: 'middle' });
     add('proj_1', 'kept', 3, { launch: 'grandparent' });
+    sqlite.run("UPDATE sessions SET title='What they asked',summary='What they said' WHERE project_id='proj_1' AND session_id='middle'");
     expect((await tombstoneSession({ db }, { projectId: 'proj_1' }, 'middle', 'owner', NOW)).applied).toBe(true);
+    expect(sqlite.query("SELECT title,summary FROM sessions WHERE project_id='proj_1' AND session_id='middle'").get()).toEqual({ title: null, summary: null });
     const parents = (id: string) => sqlite.query('SELECT parent_session_id, parent_reason, launch_parent_session_id FROM sessions WHERE project_id = ? AND session_id = ?').get('proj_1', id);
     expect([parents('middle'), parents('child')]).toEqual([
       { parent_session_id: null, parent_reason: null, launch_parent_session_id: null },
