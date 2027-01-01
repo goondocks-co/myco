@@ -12,6 +12,7 @@ import { FIRST_DECISION_MODEL, groupsOf } from './catalogue';
 import { DecisionModels } from './DecisionModels';
 import { LeafControl } from './LeafControl';
 import type { LeafRow } from './wire';
+import { retryPages } from '../../../hooks/retry-pages';
 
 /** Answers before a share of them says something. */
 const ENOUGH_ANSWERS = 20;
@@ -104,7 +105,7 @@ function Decided() {
     <AdminSection id="decided" title="What Myco decided" description="Kept for 14 days. The ones you answer are kept as tests until you take the answer back. Both are stored only on this server."
       actions={<FilterPills label="Show" options={SHOWN} value={use} onChange={(value) => setUse(value as '' | DecisionUse)} />}>
       {decisions.isPending ? <LoadingState label="Loading decisions" />
-        : decisions.isError ? <ErrorState error={decisions.error} onRetry={() => void decisions.refetch()} />
+        : decisions.isError ? <ErrorState error={decisions.error} onRetry={() => retryPages(decisions)} />
         : rows.length === 0 ? <EmptyState title="No decisions yet. Each one Myco makes is listed here, with the reason." />
         : <RowCard label="What Myco decided"><ul className="divide-y divide-line">{rows.map((decision) => <Decision key={decision.id} decision={decision} />)}</ul></RowCard>}
       {decisions.hasNextPage && <ShowMore shown={rows.length} noun="decisions" hasMore onMore={() => void decisions.fetchNextPage()} pending={decisions.isFetchingNextPage} />}

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { retryCursorRead } from './cursor-retry';
 import { fetchJson } from '../lib/api';
 import { live, type PagedFreshness } from '../lib/live';
+import { retryPages } from './retry-pages';
 
 export interface Page<T> { rows: T[]; cursor: string | null }
 
@@ -40,6 +41,6 @@ export function usePaged<T, TPage extends Page<T> = Page<T>>(key: readonly unkno
     isFetchingMore: query.isFetchingNextPage,
     // A page already on its way is joined, never asked for again.
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void retryCursorRead(client, key, query.error, () => query.refetch()); },
+    retry: () => { void retryCursorRead(client, key, query.error, () => retryPages(query)); },
   };
 }

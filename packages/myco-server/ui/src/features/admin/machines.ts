@@ -7,6 +7,7 @@ import { fetchEveryPage, fetchJson, type RunnerRow } from '../../lib/api';
 import type { MachineRow, MachinesAnswer } from './wire';
 import { live } from '../../lib/live';
 import { unnamedMachine } from '../today/words';
+import { retryPages } from '../../hooks/retry-pages';
 
 /** What a worker says of where it runs. */
 
@@ -119,7 +120,7 @@ export function useMachineAges(serving: string) {
   }, [claims.data, runners, runnersRead.isSuccess, runnersRead.hasNextPage, serving]);
   return {
     counts, error: claims.error ?? runnersRead.error,
-    retry: () => { void claims.refetch(); void (runnersRead.isFetchNextPageError ? runnersRead.fetchNextPage() : runnersRead.refetch()); },
+    retry: () => { void claims.refetch(); retryPages(runnersRead); },
   };
 }
 
@@ -142,6 +143,6 @@ export function useMachines(options: { enabled?: boolean } = {}) {
     machines, isPending: query.isPending, error: query.error, hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+    retry: () => retryPages(query),
   };
 }

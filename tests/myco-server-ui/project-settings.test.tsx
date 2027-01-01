@@ -6,7 +6,7 @@
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -91,7 +91,8 @@ function mount(path: string) {
   const proto = window.HTMLElement.prototype as unknown as { scrollIntoView?: () => void };
   proto.scrollIntoView ??= () => undefined;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /><Where /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+  render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /><Where /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
+  return client;
 }
 
 const sectionOf = (id: string) => document.getElementById(id) as HTMLElement;
@@ -151,23 +152,30 @@ describe('a project\'s settings', () => {
   });
 });
 
-it('saves release tracking as one write, at the revision it was read, with every rule it had', async () => {
+it('saves release tracking as one write, with every rule and the revision it had when the form opened, whatever is saved meanwhile', async () => {
   const form = { enabled: true, productionRefs: ['refs/tags/myco/v*'], integrationRefs: ['main'], packageMap: [{ pathGlob: 'packages/myco/', tagPattern: 'refs/tags/myco/v*' }], includeUnknown: true, maxLookups: 50, revision: 'rev_1' };
-  const { sent } = server(base({ [`${api}/release-provenance`]: () => Response.json({ releaseProvenance: { ...RELEASES, ...form } }) }));
-  mount(`/p/${P}/settings`);
+  let now: object = form;
+  const { sent } = server(base({ [`${api}/release-provenance`]: () => Response.json({ releaseProvenance: { ...RELEASES, ...now } }) }));
+  const client = mount(`/p/${P}/settings`);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit release tracking' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Save release tracking' }));
+  const save = await screen.findByRole('button', { name: 'Save release tracking' });
+  now = { ...form, productionRefs: ['refs/tags/newer/v*'], revision: 'rev_2' };
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(document.body.textContent).toContain('newer/v*'));
+  fireEvent.click(save);
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body).toEqual(form);
 });
 
 describe('the repository', () => {
   it('shows what is connected, offers only approved installations, and approves an account by its installation', async () => {
+    let connected = REPOSITORY;
     const { sent } = server(base({
+      [`${api}/repository`]: () => Response.json({ repository: connected, disconnected: null, appConfigured: true }),
       [`PUT ${api}/repository`]: () => Response.json({ repository: REPOSITORY, disconnected: null, appConfigured: true }),
       'POST /api/github-app/accounts': () => Response.json({ account: { accountId: 6660, login: 'go0ndocks-co' }, connected: [] }),
     }));
-    mount(`/p/${P}/settings`);
+    const client = mount(`/p/${P}/settings`);
     const section = await waitFor(() => { const s = sectionOf('repository'); expect(s.textContent).toContain('goondocks-co/myco'); return s; });
     expect(section.textContent).toContain('1 h ago by Ada');
     fireEvent.click(within(section).getByRole('button', { name: 'Change repository' }));
@@ -183,6 +191,9 @@ describe('the repository', () => {
     await within(dialog).findByLabelText(/^Repository(?::|$)/);
     expect(within(dialog).getByRole('link', { name: 'Install the App in GitHub' }).getAttribute('href')).toBe('https://github.com/apps/myco-app/installations/new');
     expect(within(dialog).getByRole('link', { name: 'Choose goondocks-co’s repositories in GitHub' }).getAttribute('href')).toBe('https://github.com/organizations/goondocks-co/settings/installations/41');
+    connected = { ...REPOSITORY, revision: 'rev_8', branch: 'newer' };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(sectionOf('repository').textContent).toContain('newer'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save repository' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toEqual({ method: 'PUT', path: `${api}/repository`, body: { installationId: 41, repositoryId: 1296269, branch: 'main', revision: 'rev_7' } });
@@ -207,17 +218,21 @@ describe('the repository', () => {
     await waitFor(() => expect(sectionOf('repository').textContent).toContain('1 h ago by its remote'));
   });
 
-  it('disconnects only from its menu, behind a confirm that keeps a refusal in view', async () => {
-    let attempts = 0;
+  it('disconnects only from its menu, behind a confirm that keeps a refusal in view and the connection it was asked about', async () => {
+    let attempts = 0, connected = REPOSITORY;
     const { sent } = server(base({
+      [`${api}/repository`]: () => Response.json({ repository: connected, disconnected: null, appConfigured: true }),
       [`DELETE ${api}/repository`]: () => (++attempts === 1 ? Response.json({ error: 'conflict', reason: 'This changed since the page read it. Refresh before saving again.' }, { status: 409 }) : Response.json({ removed: true })),
     }));
-    mount(`/p/${P}/settings`);
+    const client = mount(`/p/${P}/settings`);
     await waitFor(() => expect(sectionOf('repository').textContent).toContain('main'));
     expect(within(sectionOf('repository')).queryByRole('button', { name: 'Disconnect' })).toBeNull();
     fireEvent.click(within(await openMenu('More for the repository')).getByRole('menuitem', { name: 'Disconnect repository' }));
     const dialog = await screen.findByRole('dialog');
     expect(sent).toEqual([]);
+    connected = { ...REPOSITORY, revision: 'rev_8', branch: 'newer' };
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(sectionOf('repository').textContent).toContain('newer'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect repository' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe('This changed since the page read it. Refresh before saving again.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect repository' }));

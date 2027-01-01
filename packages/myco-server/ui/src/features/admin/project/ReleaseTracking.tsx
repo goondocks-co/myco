@@ -175,8 +175,10 @@ function SwitchField({ id, label, hint, checked, onCheckedChange }: { id: string
   );
 }
 
-function ReleaseTrackingForm({ projectId, row, onClose }: { projectId: string; row: ReleaseProvenanceRow; onClose: () => void }) {
+/** The form holds the settings as they stood when it opened, and saves against their revision, whatever is read behind it. */
+function ReleaseTrackingForm({ projectId, row: shown, onClose }: { projectId: string; row: ReleaseProvenanceRow; onClose: () => void }) {
   const actions = useReleaseProvenanceActions(projectId);
+  const [row] = useState(shown);
   const branch = row.repository?.branch ?? 'main';
   const [enabled, setEnabled] = useState(row.revision === null ? true : row.enabled);
   const [production, setProduction] = useState(row.productionRefs.join('\n'));

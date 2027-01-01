@@ -8,6 +8,7 @@ import { PROJECT_SETTINGS_ANCHORS, PROJECT_SETTINGS_SUFFIX, projectPath } from '
 import { AdminSection, RowCard } from '../AdminFrame';
 import { ConnectByRemote, GitHubReadRow } from './GitHubApp';
 import { useProjectConnections } from './project-repositories';
+import { retryPages } from '../../../hooks/retry-pages';
 
 /** Where the list of projects and their repositories sits, where an older link to each project's settings lands. */
 export const PROJECTS_ANCHOR = 'projects';
@@ -29,7 +30,7 @@ function ProjectList() {
   const failed = projects.isError ? projects.error : repositories.query.isError ? repositories.query.error : null;
   return (
     <AdminSection id={PROJECTS_ANCHOR} title="Projects and their repositories" description="Code maps and release tracking read the repository a project is connected to. Each project’s access keys, for agents that read it from outside, are in its settings.">
-      {failed !== null && <ErrorState error={failed} onRetry={() => { void projects.refetch(); void repositories.query.refetch(); }} />}
+      {failed !== null && <ErrorState error={failed} onRetry={() => { void projects.refetch(); retryPages(repositories.query); }} />}
       <RowCard label="Projects and their repositories">
         {failed === null && !ready && <LoadingState label="Reading the projects and their repositories" count={3} />}
         {ready && rows.length === 0 && <p className="px-s4 py-s4 t-small text-muted">No project accepts capture yet.</p>}
@@ -81,7 +82,7 @@ function RemotesForAdministrator() {
     }
     return [...byProject.values()];
   }, [remotes.data]);
-  if (remotes.isError) return <ErrorState error={remotes.error} onRetry={() => void remotes.refetch()} />;
+  if (remotes.isError) return <ErrorState error={remotes.error} onRetry={() => retryPages(remotes)} />;
   if (projects.length === 0) return null;
   const joinedBy = (boundBy: string | null) => boundBy === null ? 'joined before Myco recorded who joined it' : `joined by ${nameOf(boundBy) ?? 'a member'}`;
   const answer = (projectId: string) => connect.variables === projectId ? connect.data : undefined;

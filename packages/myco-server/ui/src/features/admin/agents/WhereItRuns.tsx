@@ -8,6 +8,7 @@ import { AdminSection, RowCard } from '../AdminFrame';
 import { lastRunWords, runnerDoing, type RunnerFacts } from '../machine/words';
 import { harnessLabel } from '../../../lib/harness';
 import { doerOn, entriesOf, entryName, needsUpdate, waitingWords } from './words';
+import { retryPages } from '../../../hooks/retry-pages';
 
 /** What a runner does with its list now, by the state every page gives it: at work, ready and with which entry, or why it takes nothing. */
 export function runnerNowWords(list: AgentsList, runner: RunnerOnList, record: (RunnerFacts & Pick<RunnerRow, 'agentWork'>) | undefined): string {
@@ -38,7 +39,7 @@ export function WhereItRuns({ list }: { list: AgentsList | undefined }) {
   const none = query.isSuccess && !query.hasNextPage && runners.length === 0;
   return (
     <AdminSection id="runners" title="Where it runs">
-      {query.isError && <ErrorState error={query.error} onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
+      {query.isError && <ErrorState error={query.error} onRetry={() => retryPages(query)} />}
       <RowCard label="Where it runs">
         {query.isPending && <LoadingState label="Reading the runners" count={2} />}
         {runners.map((runner) => {

@@ -99,15 +99,21 @@ const rawIdsInPage = (): string[] => rawIdsIn(document.body, ['[data-testid="loc
 const cards = () => [...document.querySelectorAll<HTMLElement>('[data-spore-stream] li[data-spore]')];
 
 describe('the spore stream', () => {
-  it('reads the next page by the cursor the last one answered, listing a repeated spore once', async () => {
+  it('reads the next page by the cursor the last one answered, asks for that page again when it fails, and lists a repeated spore once', async () => {
     const [first, second, third] = ROWS;
-    server(base({
+    let failing = true;
+    const { requested } = server(base({
       '/api/spores?status=active&limit=25': () => stream([first, second], 3, FACETS, 'c1'),
-      '/api/spores?status=active&limit=25&cursor=c1': () => stream([second, third], 3, null),
+      '/api/spores?status=active&limit=25&cursor=c1': () => failing ? new Response(null, { status: 500 }) : stream([second, third], 3, null),
     }));
     mount('/knowledge');
     fireEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    failing = false;
+    requested.length = 0;
+    fireEvent.click(retry);
     await waitFor(() => expect(cards()).toHaveLength(3));
+    expect(requested.filter((path) => path.startsWith('/api/spores'))).toEqual(['/api/spores?status=active&limit=25&cursor=c1']);
   });
 
   it('never says no spores match while older ones follow a page the filters emptied: Show more reads them', async () => {
@@ -204,9 +210,9 @@ describe('a spore’s article', () => {
     expect(document.querySelector('[data-spore-change]')).toBeNull();
   });
 
-  it('keeps the dialog open with the reload advice when the spore changed since the page read it, and changes nothing on the page', async () => {
+  it('changes only the revision an admin was asked about, and keeps the dialog open with the reload advice when the server holds a newer one', async () => {
     const path = `/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
-    let posts = 0;
+    let posts = 0, revision = 0;
     const routes = base({ [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer });
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://s');
@@ -214,11 +220,20 @@ describe('a spore’s article', () => {
         posts += 1;
         return Response.json({ error: 'spore_changed', message: 'changed', status: 'obsolete', revision: 1 }, { status: 409 });
       }
-      if (url.pathname === path) return article({ status: 'active', revision: 0 }, { supersededBy: [], supersedes: [] });
+      if (url.pathname === path) return article({ status: 'active', revision }, { supersededBy: [], supersedes: [] });
       return routes[url.pathname]?.() ?? new Response(null, { status: 404 });
     }) as typeof fetch;
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
+    const client = mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
     const before = (await screen.findByRole('heading', { level: 1 })).textContent;
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+    const asked = await screen.findByRole('dialog');
+    fireEvent.change(within(asked).getByLabelText('Why it no longer holds'), { target: { value: 'Out of date' } });
+    revision = 1;
+    await act(() => client.invalidateQueries({ queryKey: ['spore'] }));
+    expect((await within(asked).findByRole('alert')).textContent).toContain('This spore changed while this was open');
+    fireEvent.click(within(asked).getByRole('button', { name: 'Retire spore' }));
+    expect(posts).toBe(0);
+    fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
     const dialog = await screen.findByRole('dialog');
@@ -231,6 +246,22 @@ describe('a spore’s article', () => {
     expect(document.querySelector('[data-spore-status]')).toBeNull();
     expect(document.querySelector('[data-spore-retired]')).toBeNull();
     expect(document.querySelector('[data-spore-title]')!.textContent).toBe(before);
+  });
+
+  it('tells a linked spore that could not be read from one the project no longer holds', async () => {
+    let failing = true;
+    const other = `/api/projects/${MYCO}/spores/gotcha-0a1b2c3d`;
+    server(base({
+      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article({ status: 'active' }, { supersededBy: [] }),
+      [other]: () => new Response(null, { status: failing ? 500 : 404 }),
+    }));
+    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
+    const linked = await screen.findByRole('list', { name: 'What it replaced' });
+    const retry = await within(linked).findByRole('button', { name: 'Retry' });
+    expect(linked.textContent).not.toContain('no longer holds');
+    failing = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(linked.textContent).toContain('no longer holds'));
   });
 
   it('erases only the revision an admin was asked about, then shows none of its words even when every later read fails, and names linked records without theirs', async () => {

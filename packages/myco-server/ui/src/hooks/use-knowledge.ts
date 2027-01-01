@@ -6,6 +6,7 @@ import type {
 } from '../features/knowledge/wire';
 import { fetchJson, postJson } from '../lib/api';
 import { live } from '../lib/live';
+import { retryPages } from './retry-pages';
 
 const seg = (value: string) => encodeURIComponent(value);
 
@@ -64,7 +65,7 @@ export function useSporeStream(filters: SporeStreamFilters) {
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void query.refetch(); },
+    retry: () => retryPages(query),
   };
 }
 
@@ -162,7 +163,7 @@ export function usePlanColumn(projectId: string | null, status: string) {
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void query.refetch(); },
+    retry: () => retryPages(query),
   };
 }
 
