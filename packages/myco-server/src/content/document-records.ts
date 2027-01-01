@@ -60,24 +60,6 @@ function toolSummary(input: unknown): string {
 /** The prompt kinds whose text a hook or the harness wrote, so that a tool's message can stand in it. */
 const ADDED_KINDS: ReadonlySet<unknown> = new Set(['task_notification', INJECTED_KIND]);
 
-/**
- * What a prompt record is when a plugin's tool brought a message in it: the message itself, as its sender's prompt. Of
- * several the session's own person comes first, and every other one is under its sender's name.
- */
-function broughtMessage(p: Record<string, unknown>, plugins: readonly PluginManifest[]): Partial<DocRecord> {
-  const messages = ADDED_KINDS.has(p.promptKind) && p.origin !== 'user' && typeof p.text === 'string' ? messagesIn(p.text, plugins) : [];
-  const own = messages.filter(({ from }) => from === null), others = messages.filter(({ from }) => from !== null);
-  const first = own[0] ?? others[0];
-  if (first === undefined) return {};
-  const questions = [...new Set((own.length > 0 ? own : others).flatMap(({ question }) => question ?? []))].join('\n\n');
-  const through: Through = { plugin: first.plugin, from: first.from, ...(questions === '' ? {} : { question: questions.slice(0, QUESTION_CHARS) }) };
-  return {
-    text: [...own.map(({ text }) => text), ...others.map(({ from, text }) => messages.length === 1 ? text : `${from}:\n${text}`)].join('\n\n'),
-    origin: own.length > 0 ? 'user' : 'agent_dispatch', prompt_kind: 'plugin_message', through,
-    ...(p.claim === 'context' ? { claim: 'sibling' } : {}),
-  };
-}
-
 /** The record an event of a document kind becomes, or null for any other kind. */
 export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord | null {
   const k = RECORD_KINDS[kind];
@@ -92,7 +74,6 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
       origin_session_id: str(p.originSessionId),
       claim: str(p.claim), source_key: str(p.sourceKey), source_thread: str(p.sourceThread), source_record: str(p.sourceRecord),
       prompt_key_hash: str(p.promptKeyHash), ...(isPromptNotice(p.notice) ? { notice: p.notice } : {}),
-      ...broughtMessage(p, plugins),
     };
   }
   if (k === 'reply') return { k, id: String(p.responseId), prompt_id: str(p.promptId), ...origin, text: str(p.text), ...(at.replySnapshot === true ? { reply_snapshot: true } : {}) };
@@ -123,6 +104,28 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
     call_source: at.call === undefined ? (str(p.toolName) && p.toolName !== 'unknown' ? { ordinal: 0, offset: 0, origin: 'reported' } : null) : at.call,
     outcome_source: at.outcome ?? { ordinal: 0, offset: 0, origin: 'reported' },
   };
+}
+
+/**
+ * The records an event of a document kind becomes: one, or none for any other kind. A prompt whose text a hook or the
+ * harness wrote becomes the messages that plugins' tools brought in it, each its sender's own prompt in the same turn,
+ * with the session's own person first. What a hook added with no message in it is no prompt.
+ */
+export function documentRecords(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord[] {
+  const record = documentRecord(kind, payload, createdAt, at, plugins);
+  if (record === null) return [];
+  if (record.k !== 'prompt' || !ADDED_KINDS.has(record.prompt_kind) || record.origin === 'user') return [record];
+  const messages = typeof record.text === 'string' ? messagesIn(record.text, plugins) : [];
+  if (messages.length === 0) return record.prompt_kind === INJECTED_KIND ? [] : [record];
+  const turn = str(record.parent_prompt_id) ?? record.id;
+  return [...messages.filter(({ from }) => from === null), ...messages.filter(({ from }) => from !== null)].map(({ plugin, from, text, question }, index) => {
+    const through: Through = { plugin, from, ...(question === null ? {} : { question: question.slice(0, QUESTION_CHARS) }) };
+    return {
+      ...record, text, origin: from === null ? 'user' : 'agent_dispatch', prompt_kind: 'plugin_message', through,
+      ...(record.claim === 'context' ? { claim: 'sibling' } : {}),
+      ...(index === 0 ? {} : { id: `${record.id}:${index + 1}`, prompt_id: turn, parent_prompt_id: turn, source_key: null, prompt_key_hash: null }),
+    };
+  });
 }
 
 /**

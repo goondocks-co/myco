@@ -22,8 +22,11 @@ const OPENING = /^<([a-z][a-z0-9-]*)-(message|question)((?: [a-z]+="[^"<>]*")*)>
 const ATTRIBUTE = / ([a-z]+)="([^"]*)"/g;
 const ENTITIES: Readonly<Record<string, string>> = { '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' };
 const NAME_CHARS = 80;
-/** What a background command or another agent reports stands inside these; a tag in there is quoted, not delivered. */
-const REPORTS = /^<(task-notification|subagent_notification)>[\s\S]*^<\/\1>$/gm;
+/**
+ * What a background command or another agent reports stands inside these, and a tag in there is quoted, not delivered.
+ * A report may itself hold the closing tag, so all up to the last one counts as reported, and all of an unclosed one.
+ */
+const REPORTS = /^<(task-notification|subagent_notification)(?:\s[^>]*)?>(?:[\s\S]*<\/\1>|[\s\S]*)/gm;
 
 /** Whether a text may hold a message of some tool, whichever plugins there are. */
 export const mayHoldMessage = (text: string): boolean => /^<[a-z][a-z0-9-]*-message [^\n]*>$/m.test(text);

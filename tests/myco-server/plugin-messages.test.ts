@@ -9,14 +9,14 @@ import { publishFixture, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 
 const S = 'session';
-const message = (text: string, from = 'from="person"') => `<hypha-message id="7" conversation="C-4" ${from}>\n> ${text}\n</hypha-message>`;
+const message = (text: string, from = 'from="person"', id = '7') => `<hypha-message id="${id}" conversation="C-4" ${from}>\n> ${text}\n</hypha-message>`;
 const asks = '<hypha-question id="7">\n> Publish it now?\n</hypha-question>\n';
 const added = (text: string) => `This arrived for you in Hypha.\n\n${text}\nAnswer with the message tool.`;
 const woken = (text: string) => `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n${added(text)}\n</system-reminder>`;
 
-async function read(agent: string, lines: readonly Record<string, unknown>[]) {
+async function read(agent: string, lines: readonly Record<string, unknown>[], plugins = [HYPHA]) {
   const e = sqliteEnv(), now = Date.now();
-  await addPlugins(e.db, HYPHA);
+  await addPlugins(e.db, ...plugins);
   const text = lines.map((line, index) => JSON.stringify({ sessionId: S, uuid: uuid(index + 1), timestamp: new Date(now - 60_000 + index * 1000).toISOString(), ...line })).join('\n') + '\n';
   await captureTranscriptIn(e.serverEnv, { projectId: 'proj_1', session: S, transcript: `tx_${'a'.repeat(32)}`, text, now, baseOffset: 0, agent });
   await publishFixture(e, now);
@@ -48,6 +48,21 @@ describe('a message through a plugin’s tool', () => {
     // A bare "Yes" says nothing by itself; with its question it is a decision to learn from.
     const input = await learns(yes!.promptId);
     expect([triageTurn(input), trimTurn(input).text.includes('Publish it now?')]).toEqual([null, true]);
+  });
+
+  it('stays with its own sender when several arrive at once, and is nothing where no plugin marks any', async () => {
+    const lines = [user('p1', woken(`${message('The list is done', 'from="other" name="shop"')}\n${asks}${message('Yes')}\n${message('Totals too', 'from="other" name="till"', '8')}`), notice), reply('Published'),
+      { type: 'attachment', attachment: { type: 'hook_success', content: added(message('And tag it')) } }, reply('Tagged')];
+    const { own, turn, learns } = await read('claude-code', lines);
+    expect(own.map(({ preview }) => preview)).toEqual(['Yes']);
+    const { prompt, children } = await turn(own[0]!.promptId);
+    expect([prompt, ...children.map(({ prompt }: any) => prompt)].map(({ text, origin, through }) => [text, origin, through.from, through.question]))
+      .toEqual([['Yes', 'user', null, 'Publish it now?'], ['The list is done', 'agent_dispatch', 'shop', undefined], ['Totals too', 'agent_dispatch', 'till', undefined], ['And tag it', 'user', null, undefined]]);
+    expect((await learns(own[0]!.promptId)).steering.map(({ text }) => text)).toEqual(['The list is done', 'Totals too', 'And tag it']);
+
+    const bare = await read('claude-code', lines, []);
+    expect(bare.all.map(({ origin }) => origin)).toEqual(['system']);
+    expect((await bare.turn(bare.all[0]!.promptId)).children).toEqual([]);
   });
 
   it('belongs to the turn it came in when it stood beside another prompt', async () => {
