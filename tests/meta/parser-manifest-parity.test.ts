@@ -11,6 +11,7 @@ import { extractAntigravityFilePath } from '@myco/symbionts/parsers/antigravity-
  * where the two are compared.
  */
 import { describe, expect, it } from 'bun:test';
+import { CAPTURED_AGENTS } from '../../packages/myco-server/ui/src/lib/harness';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { HOOK_CONFIG } from '@myco/hooks/hook-config.generated.js';
 import { hookShipsToolCalls, transcriptWritesTurnRows } from '@myco/hooks/turn-rows.js';
@@ -20,6 +21,10 @@ describe('parser facts against the agent manifests', () => {
     for (const agent of Object.keys(PARSERS)) {
       expect({ agent, declared: HOOK_CONFIG[agent] !== undefined }).toEqual({ agent, declared: true });
     }
+  });
+
+  it('gives every captured agent a name a person reads in the dashboard', () => {
+    expect([...CAPTURED_AGENTS].sort()).toEqual(Object.keys(HOOK_CONFIG).sort());
   });
 
   it('scans exactly the plan tags its agent declares', () => {

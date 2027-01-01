@@ -48,6 +48,11 @@ member package uses.
    `myco/src/cli/member-reads.ts`. Print unfamiliar labels verbatim. On failure, identify the server
    and first unreadable field and explain how to update either side.
 
+## Adding an agent, a captured field or a clock job
+
+[How to add one](how-to-add.md) gives the files and the order for each. A signal has its own steps in
+[the dashboard's architecture](../architecture/dashboard.md).
+
 ## Database operations
 
 The SQL and change-count boundary is enforced by `tests/meta/db-layer.test.ts`: use the kernel's
