@@ -4,12 +4,12 @@ import { sessionMaterialReadySql } from './material.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { admittedPageSql, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
 import { slottedRead, type SlottedRead } from '../slotted-read.js';
-import { read, readSet, type BindValue } from '../index.js';
+import { readSet, type BindValue } from '../index.js';
 import { activityAt, occurredAt, presentedEndedAt, presentedCompletionAt, presentedLive, presentedOpen, presentedStartedAt } from '../session-dates.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { liveGenerationSql } from '../documents/live-generation.js';
 import { openingTurnSql, turnOriginSql } from '../documents/turn-origin.js';
-import { familyRelationColumns } from './family-relations.js';
+import { familyRelationColumns, startNamesStarterSql, starterLabelMembers } from '../lineage/columns.js';
 
 /** The opening of a session's first user prompt as its document catalog keeps it, for the label of a session with no title. */
 export const firstPromptSql = (alias: string): string =>
@@ -21,36 +21,17 @@ const openingOriginSql = (session: string): string =>
 
 /**
  * What an untitled session's label falls back on besides its first prompt, as one JSON object; null for a titled
- * session. `launched`: the row itself records a launch parent; telemetry is not read. `by`: that launcher's title,
- * read by primary key in the same Project; null when it is untitled, deleted or elsewhere. `outside`: that launcher is
- * not a live session of the same Project. `origin`: the stored origin
- * of the opening turn. Only for statements already keyed to a bounded set of sessions; a session page reads its
+ * session: what lineage says of the session that started it (`starterLabelMembers`), and `origin`, the stored origin of
+ * its opening turn. Only for statements already keyed to a bounded set of sessions; a session page reads its
  * launchers' titles after paging (`launcherTitles`).
  */
 export const labelFallbackSql = (session: string): string => `CASE WHEN ${session}.title IS NULL OR TRIM(${session}.title)='' THEN json_object(
-  'launched',${session}.launch_parent_session_id IS NOT NULL AND ${session}.launch_parent_session_id<>${session}.session_id,
-  'by',(SELECT NULLIF(TRIM(launcher.title),'') FROM sessions launcher WHERE launcher.project_id=${session}.project_id
-    AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
-  'outside',NOT EXISTS(SELECT 1 FROM sessions launcher WHERE launcher.project_id=${session}.project_id
-    AND launcher.session_id=${session}.launch_parent_session_id AND launcher.session_id<>${session}.session_id AND ${notTombstonedSql('launcher')}),
+  ${starterLabelMembers(session)},
   'origin',${openingOriginSql(session)}) END`;
-
-const LAUNCHER_TITLES = read<[pairs: string], { project_id: string; session_id: string; title: string | null }>({ name: 'sessionLaunchers.titles',
-  sql: `SELECT launcher.project_id,launcher.session_id,NULLIF(TRIM(launcher.title),'') AS title
-    FROM (SELECT DISTINCT json_extract(value,'$[0]') AS project_id,json_extract(value,'$[1]') AS session_id FROM json_each(?1)) wanted
-    CROSS JOIN sessions launcher ON launcher.project_id=wanted.project_id AND launcher.session_id=wanted.session_id
-    WHERE ${notTombstonedSql('launcher')}` });
-
-/** The titles of one page's launchers, by Project and session, in one statement keyed by primary key; an untitled, deleted or absent launcher has none. */
-export async function launcherTitles(db: RelationalStore, pairs: readonly (readonly [project: string, session: string])[]): Promise<Map<string, string>> {
-  if (pairs.length === 0) return new Map();
-  const [found] = await readSet(db, LAUNCHER_TITLES.bind(JSON.stringify(pairs)));
-  return new Map(found.filter((row) => row.title !== null).map((row) => [JSON.stringify([row.project_id, row.session_id]), row.title!]));
-}
 
 /** An untitled session's opening turn as one JSON object, what its lead is composed from; null for a titled session. */
 const openingTurnColumn = (alias: string): string => `CASE WHEN ${alias}.title IS NULL OR TRIM(${alias}.title)='' THEN
-  (SELECT json_object('id',o.prompt_id,'origin',${turnOriginSql('o')},'claim',o.claim,'preview',o.preview,'facts',o.lead_facts,'launched',${alias}.launch_parent_session_id IS NOT NULL)
+  (SELECT json_object('id',o.prompt_id,'origin',${turnOriginSql('o')},'claim',o.claim,'preview',o.preview,'facts',o.lead_facts,'launched',${startNamesStarterSql(alias)})
     ${openingTurnSql('o', `${alias}.project_id`, `${alias}.session_id`, liveGenerationSql(`${alias}.project_id`, `${alias}.session_id`))}) END`;
 
 /** Presented conversation dates fall back to raw lifecycle dates. */

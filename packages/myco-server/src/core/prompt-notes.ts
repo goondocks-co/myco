@@ -10,7 +10,7 @@ import { planOpenings, type PlanOpeningRow } from '../db/plans/detail.js';
 import type { ServerEnv } from './adapters.js';
 import type { DecisionRecord } from '../db/decision/records.js';
 import { servedAmong } from '../db/context/served-items.js';
-import { drivenByPerson } from '../db/sessions/family-relations.js';
+import { drivenByPerson } from '../db/lineage/columns.js';
 import { listSporesByIds } from '../db/spores/records.js';
 import type { embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import type { ProjectKey } from '../read/scope.js';

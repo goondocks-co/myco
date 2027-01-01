@@ -8,11 +8,11 @@ import { binaryOrder, type MaskedSource, type ProjectKey } from './scope.js';
 import {
   familyChain, familyChildren, familySession, familyThreads, newestFamilyChildren,
   type FamilyChainRow, type FamilyChildRow, type FamilySessionRow,
-} from '../db/sessions/family.js';
+} from '../db/lineage/family.js';
 import { sessions_labelFallback, sessions_sessionLabel } from './catalog/sessions.js';
-import { relationsOf } from './related-session.js';
+import { relationsOf } from '../core/lineage/relations.js';
 
-export { FAMILY_CHAIN_DEPTH } from '../db/sessions/family.js';
+export { FAMILY_CHAIN_DEPTH } from '../db/lineage/family.js';
 export type * from '@goondocks/myco-shared/session-family';
 
 /** The `myco_sessions` collection that answers this read. */

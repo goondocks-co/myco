@@ -8,11 +8,10 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { activityAt, occurredAt, presentedCompletionAt } from '../session-dates.js';
-import { firstPromptSql, labelFallbackSql, PRESENTED_STARTED_AT } from './browse.js';
+import { firstPromptSql, labelFallbackSql, PRESENTED_STARTED_AT } from '../sessions/browse.js';
 import type { FamilyRelation } from '@goondocks/myco-shared/session-family';
-import { familyRelationColumns, recordedSql, RELATION, type RelationColumns } from './family-relations.js';
-
-export type { RelationColumns } from './family-relations.js';
+import type { RelationColumns } from '../../core/lineage/relations.js';
+import { familyRelationColumns, recordedSql, RELATION } from './columns.js';
 
 /** A live session of the Project with the facts a family names it by, and its own relations. */
 export interface FamilySessionRow extends RelationColumns {

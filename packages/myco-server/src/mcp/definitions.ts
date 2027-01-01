@@ -5,7 +5,7 @@ import { searchContract } from '@goondocks/myco-shared/search-contract';
 import { SEARCH_CHECK_PLACES, SEARCH_QUESTION_LIMIT, searchAnswerKind, searchQuestionStanding } from '@goondocks/myco-shared/search-check';
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
-import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';
+import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/lineage.js';
 import { OPTIONAL_TEXT_BOUNDS, MAX_SPORE_ID_CHARS, MAX_SPORE_TAG_CHARS, PROVENANCE_REF_MAX, COMMIT_REF_MIN_CHARS, COMMIT_REF_MAX_CHARS } from '../core/spore-input-contract.js';
 import { DEFAULT_SPORE_LIMIT, MAX_SPORE_CONTENT_BYTES, MAX_SPORE_LIMIT, SPORE_ORIGINS } from '../core/spores.js';
 import { MAX_MIN_SOURCES } from '../db/spores/origins.js';

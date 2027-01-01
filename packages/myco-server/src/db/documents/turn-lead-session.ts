@@ -1,10 +1,11 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
+import { startNamesStarterSql } from '../lineage/columns.js';
 import { liveGenerationSql } from './live-generation.js';
 import { openingTurnSql } from './turn-origin.js';
 
 const session = read<[project: string, session: string], { agent: string | null; launched: number; opening_turn: string | null }>({ name: 'turnLead.session', sql:
-  `SELECT s.agent,s.launch_parent_session_id IS NOT NULL AS launched,
+  `SELECT s.agent,${startNamesStarterSql('s')} AS launched,
       (SELECT o.prompt_id ${openingTurnSql('o', '?1', '?2', liveGenerationSql('?1', '?2'))}) AS opening_turn
     FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2` });
 

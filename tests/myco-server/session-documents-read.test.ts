@@ -8,7 +8,7 @@ import { documentPromptTools, documentTurnCollection, documentTurnDetail, docume
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { documentBody } from '@myco-server-worker/content/session-pages.js';
-import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
 } from '@myco-server-worker/read/catalog/sessions.js';
