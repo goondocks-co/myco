@@ -120,7 +120,7 @@ for (const archived of [['proj_1'], ['proj_0', 'proj_1']]) test(`archived retire
 });
 
 /** One session on a server nobody uses afterwards, its clock followed wake by wake while the vector store refuses writes, or the reads a plan's sections or the scoring of two spores need, until `refusing` says otherwise. */
-async function afterOneSession(hours: number, options: { keepAwake: boolean; refusing: (at: number) => boolean; refuses?: 'reads' | 'scoring' }) {
+async function afterOneSession(hours: number, options: { keepAwake: boolean; refusing: (at: number) => boolean; refuses?: 'reads' | 'scoring'; projects?: number }) {
   const f = sqliteEnv();
   try {
     const start = Date.now();
@@ -128,12 +128,17 @@ async function afterOneSession(hours: number, options: { keepAwake: boolean; ref
     f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,?)", [now]);
     f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','spore','myco-agent','project architecture','decision',?)", [now]);
     if (options.refuses === 'scoring') f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','second','myco-agent','project tests','decision',?)", [now]);
+    for (let n = 2; n <= (options.projects ?? 1); n++) {
+      f.sqlite.run('INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES(?,?,?)', [`proj_${n}`, `project ${n}`, now]);
+      for (const id of ['spore', 'second']) f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES(?,?,'myco-agent','project architecture','decision',?)", [`proj_${n}`, `${id}_${n}`, now]);
+    }
     if (options.refuses === 'reads') f.sqlite.run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,content,content_hash,status,created_at,updated_at,token_id,received_at)
       VALUES('proj_1','plan','session','event','machine',?,'hash','active',1,1,'token',1)`, ['# One\n\nfirst part\n\n# Two\n\nsecond part\n']);
     await settingsWriter(f.db).setLeaf('embedding.prevent_deep_sleep', options.keepAwake, 'operator', now);
     await stampRequest(f.db, now);
     const store = cloudflareVectorStore(indexFixture());
     const started: number[] = [], waiting: string[] = [];
+    const awake: number[] = [];
     const refused = (what: 'reads' | 'writes') => { if (what === (options.refuses === undefined ? 'writes' : 'reads') && options.refusing(now - start)) throw new Error('index unavailable'); };
     const env: ServerEnv = { ...f.serverEnv, origin: 'https://myco.example',
       vectors: { ...store, upsert: async (...args: Parameters<typeof store.upsert>) => { refused('writes'); return store.upsert(...args); },
@@ -150,14 +155,16 @@ async function afterOneSession(hours: number, options: { keepAwake: boolean; ref
       const { state, nextWakeMs } = await runTick(env, now, { wake: 'clock', pacer });
       states.add(state);
       for (const id of waiting.splice(0)) {
-        const outcome = await advanceEmbedding(env, 'proj_1', now).then(() => 'completed', () => 'failed');
+        const { project_id: project } = f.sqlite.query('SELECT project_id FROM agent_runs WHERE id=?').get(id) as { project_id: string };
+        const outcome = await advanceEmbedding(env, project, now).then(() => 'completed', () => 'failed');
         f.sqlite.run('UPDATE agent_runs SET status=?,completed_at=? WHERE id=?', [outcome, now, id]);
         if (unindexed() === null) indexedAt ??= now - start;
       }
+      if (await embeddingKeepsAwake(env, now)) awake.push(now - start);
       if (nextWakeMs === null) break;
       now += Math.max(1_000, nextWakeMs);
     }
-    return { started, states, indexedAt, endedAfter: now - start };
+    return { started, states, indexedAt, awake, endedAfter: now - start };
   } finally { f.sqlite.close(); }
 }
 
@@ -172,6 +179,14 @@ test.each(['writes', 'reads', 'scoring'] as const)('%s the vector store keeps re
   expect(states).toContain('sleep');
   expect(indexedAt).toBeGreaterThanOrEqual(recovers);
   expect(indexedAt).toBeLessThan(recovers + 70 * 60_000);
+});
+
+test('with more projects than one page of waiting work, a store that answers no scoring read still lets the server rest between tries', async () => {
+  const { started, awake } = await afterOneSession(8, { keepAwake: true, refusing: () => true, refuses: 'scoring', projects: 40 });
+  const late = started.filter((at) => at > 4 * 60 * 60_000);
+  expect(late.length).toBeGreaterThan(0);
+  expect(late.length).toBeLessThan(10);
+  expect(awake.filter((at) => at > 4 * 60 * 60_000).length).toBeLessThan(10);
 });
 
 test('indexing does not count as someone using the server: told not to stay awake for it, the server goes to deep sleep on time', async () => {

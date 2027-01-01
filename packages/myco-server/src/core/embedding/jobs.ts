@@ -48,7 +48,8 @@ async function projectsWithWork(env: ServerEnv, plan: EmbeddingWorkPlan, now: nu
   const found: Array<{ projectId: string; retireOnly: boolean }> = [];
   for (const project of candidates.projects) {
     if (project.gone) { await clearWorkAttention(env.db, project.projectId, []); continue; }
-    const checked: CheckedWork = project.retireOnly ? [[plan.model, 'embedding']] : [[plan.model, 'embedding'], [calibrate, 'hubness']];
+    // Held off, scoring leaves the attention set with its row unread: the end of the hold changes `scope`, which audits every Project.
+    const checked: CheckedWork = project.retireOnly || !ready.includes(SCORING_HOLD) ? [[plan.model, 'embedding']] : [[plan.model, 'embedding'], [calibrate, 'hubness']];
     if (await hasEmbeddingWork(env.db, project.projectId, plan.model, now, { ...plan, retireOnly: project.retireOnly, ready, fresh: project.audited })) {
       found.push(project);
       if (!project.marked) await markWorkAttention(env.db, project.projectId);
