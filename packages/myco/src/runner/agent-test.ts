@@ -18,7 +18,8 @@ import type { Driver, RunEvent } from './events.js';
 import { harnessById, offerable, type Harness } from './harnesses.js';
 import { discardRunDir, writeTestDir } from './mcp-config.js';
 import { VALID_IDENTITY } from './run-directory.js';
-import { namedLoginOf, resolveLogin, type ResolvedLogin } from './run-login.js';
+import { namedLoginOf } from '@goondocks/myco-shared/claimed-run';
+import { resolveLogin, type ResolvedLogin } from './run-login.js';
 import type { RunnerLogins } from './runner-logins.js';
 import { offTurn, type OnTurn, type TakeTurn } from './sign-in-turns.js';
 

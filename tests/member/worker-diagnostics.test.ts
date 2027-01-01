@@ -63,7 +63,7 @@ describe('a worker driving a harness that fails', () => {
       if (url.endsWith('/worker/claim')) {
         return Response.json({
           persisted: true, claimed: true, heartbeatMs: 60_000,
-          run: { projectId: 'proj_1', id: 'run_said', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
+          run: { projectId: 'proj_1', id: 'run_said', attemptId: 'attempt_said', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
         });
       }
       if (url.endsWith('/worker/end')) { ends.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return Response.json({ persisted: true, ended: true }); }

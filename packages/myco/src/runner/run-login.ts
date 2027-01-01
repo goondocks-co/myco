@@ -6,22 +6,11 @@
  * its value, a runner sign-in this runner does not hold and a kind this runner does not know are refused, and none of
  * them ever falls to the person's own sign-in.
  */
-import { LOGIN_KINDS, type JobLogin } from '@goondocks/myco-shared/agents-list';
+import type { NamedLogin } from '@goondocks/myco-shared/claimed-run';
 import { driverFor } from './drivers/registry.js';
 import type { RunLogin } from './events.js';
 import { credentialFile, type Harness } from './harnesses.js';
 import type { RunnerLogins } from './runner-logins.js';
-
-/** What a claim names: a login, none, or one this runner can't read. */
-export type NamedLogin = JobLogin | 'unreadable' | undefined;
-
-export function namedLoginOf(value: unknown): NamedLogin {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object') return 'unreadable';
-  const { id, kind } = value as Record<string, unknown>;
-  const known = LOGIN_KINDS.find((candidate) => candidate === kind);
-  return typeof id === 'string' && id !== '' && known !== undefined ? { id, kind: known } : 'unreadable';
-}
 
 /** What a harness is started with, and the login file the start takes its turn on, or null where it takes none. */
 export interface ResolvedLogin { credentialEnv: Record<string, string>; login?: RunLogin; turnOn: string | null }

@@ -19,6 +19,7 @@ import { readAgentLists } from '../db/agents/lists.js';
 import { runnerList, type RunnerList, type TriedEntry } from './agent-list.js';
 import type { ClaimedEntry } from './worker-claim.js';
 import { NAMED_LOGIN_CAPABILITY, type JobLogin } from '@goondocks/myco-shared/agents-list';
+import type { ClaimedRun } from '@goondocks/myco-shared/claimed-run';
 import { pullBudgetAdmission, pullCapacityAvailable } from './pulled-admission.js';
 import { recordPulledBudgetHold, clearPulledBudgetHolds } from '../db/runs/pulled-budget-hold.js';
 import { readJudged, repositoryWorkerAvailable } from './fleet-execution.js';
@@ -52,7 +53,7 @@ import { heldPartition } from './embedding/policy.js';
 import { type RunErrorCode, LAUNCH_REFUSED_ERROR } from './reader-codes.js';
 import { prepareWorkerEnd } from './worker-end.js';
 import type { WorkerUsage, ExecutionIdentity } from '@goondocks/myco-shared/worker-usage';
-import { REPOSITORY_PREPARATION_TIMEOUT_MS, REQUIRED_REPOSITORY_TASKS, REPOSITORY_TASKS, capabilitiesRequiredBy, type RepositoryCheckoutSpec } from '@goondocks/myco-shared/repository';
+import { REPOSITORY_PREPARATION_TIMEOUT_MS, REQUIRED_REPOSITORY_TASKS, REPOSITORY_TASKS, capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import { repositoryReady } from './repositories.js';
 /**
  * The one dispatcher: every agent task a Deployment runs goes through here,
@@ -94,7 +95,7 @@ import { catalogResolution, pruneModelCatalogs, runnerModelLists, type CatalogOw
 import { LEASE_UNHELD, type WorkerPrincipal } from './worker-lease.js';
 import { runnerAcceptsWork } from '../auth/runners.js';
 import { emit } from '../telemetry.js';
-import { type ActorCeiling, type ClaimedRunRow } from './runs.js';
+import { type ActorCeiling, type ClaimedInput, type ClaimedRunRow } from './runs.js';
 import { claimQueuedRun, claimPulledRun } from './worker-claim.js';
 import { deploymentTaskEntriesSince } from '../db/runs/claim.js';
 import { lapsedLeases, renewRunLeaseExpiry, settleLapsedLease } from '../db/runs/leases.js';
@@ -752,21 +753,16 @@ export async function dispatchTask(env: ServerEnv, task: string, projectId: stri
 // Worker mode: the claim queue, the lease, and what returns a run to it (#1151)
 // ---------------------------------------------------------------------------
 
-/** What a claim answers a worker: the run, the harness chosen for it, the credentials it runs under, and what the worker lays out in the run's directory. */
-interface ClaimedRun extends ClaimedRunRow {
-  repository?: RepositoryCheckoutSpec;
-  preparationTimeoutMs?: number;
-  harness: string;
-  profile: ExecutionProfile;
-  runToken: string;
-  attemptId: string;
-  credentialEnv: Record<string, string>;
-  /** The login this job runs on, for a runner that uses the one a job names. */
-  login?: JobLogin;
-  leaseExpiresAt: number;
-  timeoutSeconds: number;
-  /** The standing rules the worker writes as the run's instructions file, or null for a task whose whole instruction is the prompt. */
-  instructions: string | null;
+/** A claimed run as it is handed to the worker, whichever way it was claimed. */
+function handedRun(worker: { now: number; capabilities: readonly string[] }, row: ClaimedRunRow, issued: { token: string; tokenId: string },
+  selected: Pick<SelectedExecution, 'harness' | 'profile' | 'credentialEnv' | 'entry'>, input: ClaimedInput | undefined,
+  parts: Pick<ClaimedRun, 'instruction' | 'instructions' | 'timeoutSeconds'>): ClaimedRun {
+  return {
+    projectId: row.projectId, id: row.id, task: row.task, ...parts,
+    ...(input?.repository === undefined ? {} : { repository: input.repository, preparationTimeoutMs: REPOSITORY_PREPARATION_TIMEOUT_MS }),
+    harness: selected.harness, profile: selected.profile, credentialEnv: selected.credentialEnv, ...jobLogin(worker.capabilities, selected.entry),
+    runToken: issued.token, attemptId: issued.tokenId, leaseExpiresAt: worker.now + WORKER_LEASE_MS,
+  };
 }
 
 type ClaimOutcome =
@@ -1045,20 +1041,10 @@ export async function claimNextRun(
   if(claimed===null || minted===undefined) throw new Error('A claimed run requires its issued credential');
   return {
     claimed: true,
-    run: {
-      ...row,
-      instruction: claimed.input?.instruction ?? instruction,
-      instructions: instructionsFileFor(built),
-      ...(claimed.input?.repository === undefined ? {} : { repository: claimed.input.repository, preparationTimeoutMs: REPOSITORY_PREPARATION_TIMEOUT_MS }),
-      harness,
-      profile,
-      runToken: minted.token,
-      attemptId: minted.tokenId,
-      credentialEnv,
-      ...jobLogin(selecting.capabilities, chosen.entry),
-      leaseExpiresAt: worker.now + WORKER_LEASE_MS,
+    run: handedRun({ now: worker.now, capabilities: selecting.capabilities }, row, minted, { harness, profile, credentialEnv, entry: chosen.entry }, claimed.input, {
+      instruction: claimed.input?.instruction ?? instruction, instructions: instructionsFileFor(built),
       timeoutSeconds: statedTimeoutSeconds(row.runContext) ?? taskTimeoutSeconds(row.task),
-    },
+    }),
   };
 }
 
@@ -1132,12 +1118,9 @@ async function pullAtClaim(
     }
     return {
       claimed: true,
-      run: {
-        ...claimed.row, instruction: claimed.input?.instruction ?? input.instruction, instructions: input.instructions ?? null,
-        ...(claimed.input?.repository === undefined ? {} : { repository: claimed.input.repository, preparationTimeoutMs: REPOSITORY_PREPARATION_TIMEOUT_MS }), harness: chosen.harness, profile,
-        runToken: claimed.issued.token, attemptId: claimed.issued.tokenId, credentialEnv: chosen.credentialEnv, ...jobLogin(worker.capabilities, chosen.entry),
-        leaseExpiresAt: worker.now + WORKER_LEASE_MS, timeoutSeconds: taskTimeoutSeconds(stage.task),
-      },
+      run: handedRun(worker, claimed.row, claimed.issued, { ...chosen, profile }, claimed.input, {
+        instruction: claimed.input?.instruction ?? input.instruction, instructions: input.instructions ?? null, timeoutSeconds: taskTimeoutSeconds(stage.task),
+      }),
     };
   }
   return null;

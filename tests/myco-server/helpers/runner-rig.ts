@@ -1,5 +1,6 @@
 /** The rig the run audit tests drive: a Deployment, its runners and its dashboard, through the deployed pipeline. */
 import { expect } from 'bun:test';
+import { readClaimedRun } from '@goondocks/myco-shared/claimed-run';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -63,6 +64,11 @@ export function runnerRig() {
     await publishFixture(e);
     expect((await titleSession(e.serverEnv, { projectId: 'proj_1', sessionId: id, now, origin: 'https://s' })).outcome).toBe('queued');
   };
-  const claim = (token: string, harnesses: readonly OfferedHarness[] = OFFERED, capabilities: readonly string[] = WORKER_CAPABILITIES) => asRunner(token, '/worker/claim', { harnesses, capabilities });
+  const claim = async (token: string, harnesses: readonly OfferedHarness[] = OFFERED, capabilities: readonly string[] = WORKER_CAPABILITIES) => {
+    const answer = await asRunner(token, '/worker/claim', { harnesses, capabilities });
+    // Whatever the server hands out, a runner can read.
+    if (answer.run !== undefined) expect(readClaimedRun(answer.run)).toHaveProperty('run.id', answer.run.id);
+    return answer;
+  };
   return { e, env, get, asked, asRunner, register, queueTitling, claim, now: () => now, at: (instant: number) => { now = instant; } };
 }

@@ -81,7 +81,7 @@ async function exercise(kind: 'return' | 'checkout' | 'both', mode: 'hung' | 'fa
     if (path === '/worker/claim' && !claimed) {
       claimed = true;
       return Response.json({ persisted: true, claimed: true, heartbeatMs: mode === 'renewed' ? 25 : 100, leaseMs: mode === 'renewed' ? 100 : 1_000_000, run: {
-        projectId: 'proj_1', id: 'run_cleanup', task: 'title-summary', harness: PROFILE_STUB_HARNESS,
+        projectId: 'proj_1', id: 'run_cleanup', attemptId: 'attempt_cleanup', task: 'title-summary', harness: PROFILE_STUB_HARNESS,
         instruction: 'do it', instructions: null, runToken: MYCO_TOKENS.run.format('run_token'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: mode === 'lease-only' || mode === 'late-error' ? 100_000 : 60,
         ...(kind === 'return' ? {} : { repository: { url: 'https://example.test/team/source', branch: 'main', historyDepth: 10 } }),
       } });
