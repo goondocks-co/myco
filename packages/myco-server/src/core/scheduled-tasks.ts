@@ -23,7 +23,7 @@ import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { recordSkipped } from '../db/runs/claim.js';
 import { taskFactsKey } from '../db/runs/task-facts.js';
 import { type TaskSchedule } from './jobs.js';
-import { runTimeoutForTask } from './task-catalogue.js';
+import { taskTimeoutSeconds } from './task-catalogue.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { classify, emit } from '../telemetry.js';
 import { schedulerState } from './scheduler-state.js';
@@ -162,9 +162,8 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
           : { instruction: built.input.instruction, inputHash: built.input.inputHash, counts: built.input.counts };
         try {
           // A skip-overlap task's write refuses beside another live run of it: two wakes deciding at once write one row.
-          const budget = runTimeoutForTask(task);
           await dispatchPrepared(env, prepared.prepared, {
-            serverUrl, actor: CLOCK_ACTOR, ...input, ...(budget === null ? {} : { timeoutSeconds: budget }),
+            serverUrl, actor: CLOCK_ACTOR, ...input, timeoutSeconds: taskTimeoutSeconds(task),
           }, now, { singleFlight: schedule.overlap === 'skip' });
           report.dispatched += 1;
         } catch (err) {

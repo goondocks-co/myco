@@ -14,7 +14,7 @@ import { assertSourceAdoptionAllowed, validateSourceIntent, publishAdoptedMarker
 import { syncDirectoryForDurability } from '@myco/utils/sync-directory.js';
 import type { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { heldReleaseWords, servedBounds, type ServedBound } from '@myco/runner/served-release.js';
-import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } from '@myco/runner/update.js';
+import { readRunnerUpdateState, runnerHandoffUnread, runnerVersionBlock, takeRunnerRecordDamage } from '@myco/runner/update.js';
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
 import { resolveMycoBinaryUpdateRefs, fetchMycoReleases, type ReadReleases } from './release-resolver.js';
@@ -249,7 +249,10 @@ async function performBinaryUpdate(
         : explicitUpdateRefusal(refs.targetVersion, current, channel),
     };
     const failedBefore = hasAdoptFailed(home, platform, refs.targetVersion, localAppData);
-    if (failedBefore && !(caller === 'manual' && (target !== null || options.source))) return { kind: 'skipped', reason: `version ${refs.targetVersion} failed an earlier update; retry with myco update ${refs.targetVersion}` };
+    const named = caller === 'manual' && (target !== null || options.source !== undefined);
+    const rolledBack = named ? undefined : runnerVersionBlock(runnerState, refs.targetVersion, (deps.now ?? Date.now)());
+    if (rolledBack !== undefined) return { kind: 'skipped', reason: `this machine's runner went back from version ${refs.targetVersion}: ${rolledBack.reason}; install it anyway with myco update ${refs.targetVersion}` };
+    if (failedBefore && !named) return { kind: 'skipped', reason: `version ${refs.targetVersion} failed an earlier update; retry with myco update ${refs.targetVersion}` };
     if (caller === 'automatic' && budget.remaining() < AUTOMATIC_DOWNLOAD_MIN_BUDGET_MS) return { kind: 'skipped', reason: 'not enough time remains to download an update' };
     budget.remaining();
     const staged = options.source ? { version: runningVersion, versionDir: '' } : await (deps.stageBinary ?? stageBinary)({ refs, home, platform, localAppData }, deps.stageDeps ?? { ...createBinaryUpdateDeps({ fetch: budget.fetch }), ready: file => readyExecutable(file, platform, budget.run) });

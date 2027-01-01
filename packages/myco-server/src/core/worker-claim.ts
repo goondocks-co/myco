@@ -3,6 +3,7 @@ import type { Bound } from '../db/index.js';
 import { claimComplete, claimedLogin, workerClaimWrite, workerClaimAssertions, workerCredentialGate, runnerAssignmentWrite } from '../db/runs/claim.js';
 import { knowledgeInputForExecution } from './knowledge-execution.js';
 import { reserveForStage } from './budget-policy.js';
+import { taskTimeoutSeconds } from './task-catalogue.js';
 import { mintWrite, NO_RUNTIME_CLAIMS } from '../auth/tokens.js';
 import { ensureMemberWrite } from '../auth/enrollment.js';
 import { HARNESS_MEMBER_ID } from '../constants.js';
@@ -58,7 +59,7 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
   const contact = runnerContactWrite({ runnerId: claim.worker.runnerId, reason: 'claimed', now: claim.now }, lease, claim.worker);
   const claimStatement = workerClaimWrite(form,claim,admission,dispatchedBy);
   const row = await commitWorkerClaim(db, setup, claimStatement, [recordAttemptStatement({ projectId: candidate.projectId }, { runId: candidate.id, attemptId: dispatchedBy, worker: claim.worker, now: claim.now, price: admission.budget, agentVersion: claim.agentVersion ?? null }),
-    ...(claim.input === undefined ? [] : [claimedInputWrite({ projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input)]),
+    ...(claim.input === undefined ? [] : [claimedInputWrite({ projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input, taskTimeoutSeconds(candidate.task))]),
     ...(form.kind === 'pulled' ? form.pull.claimed?.(dispatchedBy) ?? [] : claim.queuedStageWrites?.(dispatchedBy) ?? []),
     reserveRecheck(dispatchedBy, claimedLogin(claim), claim.now),
     contact,

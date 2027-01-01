@@ -312,9 +312,9 @@ function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; p
 }
 
 export function claimedInputWrite(
-  scope: ProjectKey, runId: string, dispatchedBy: string, input: ClaimedInput,
+  scope: ProjectKey, runId: string, dispatchedBy: string, input: ClaimedInput, timeoutSeconds: number,
 ): Bound {
-  return claimInputWrite.bind(input.instruction, JSON.stringify({ ...input.context, input_hash: input.inputHash, counts: input.counts, checkout: input.repository ?? null, preparationTimeoutMs: input.repository === undefined ? 0 : REPOSITORY_PREPARATION_TIMEOUT_MS }), scope.projectId, runId, dispatchedBy);
+  return claimInputWrite.bind(input.instruction, timeoutSeconds, JSON.stringify({ ...input.context, input_hash: input.inputHash, counts: input.counts, checkout: input.repository ?? null, preparationTimeoutMs: input.repository === undefined ? 0 : REPOSITORY_PREPARATION_TIMEOUT_MS }), scope.projectId, runId, dispatchedBy);
 }
 
 export async function markRecordedLaunch(db: RelationalStore, runId: string): Promise<void> {
@@ -425,7 +425,7 @@ const skipQueuedWrite = write<readonly unknown[], { displaced: string | null }>(
        WHERE project_id = ? AND id = ? AND status = '${runStatus.key.queued}'
          AND (?=0 OR ${runTargetDeletedSql('agent_runs')})
      RETURNING dispatched_by AS displaced` });
-const claimInputWrite = write<readonly unknown[], { id: string }>({ name: 'runs.claimInputWrite', sql: `UPDATE agent_runs SET instruction = ?, run_context = json_patch(COALESCE(run_context, '{}'), ?) WHERE project_id = ? AND id = ? AND status = '${runStatus.key.running}' AND dispatched_by = ?` });
+const claimInputWrite = write<readonly unknown[], { id: string }>({ name: 'runs.claimInputWrite', sql: `UPDATE agent_runs SET instruction = ?, run_context = json_patch(json_patch(json_object('timeoutSeconds', ?), COALESCE(run_context, '{}')), ?) WHERE project_id = ? AND id = ? AND status = '${runStatus.key.running}' AND dispatched_by = ?` });
 const recordLaunchWrite = write<readonly unknown[], { id: string }>({ name: 'runs.recordLaunchWrite', sql: `UPDATE agent_runs SET harness = 'record' WHERE id = ?` });
 const lastTaskEntries = [`status != '${runStatus.key.skipped}'`, `status = '${runStatus.key.skipped}' AND run_context = ?`].map((predicate, i) =>
   read<readonly unknown[], { at: number }>({ name: `runs.lastTaskEntry${i === 0 ? 'Started' : 'Unchanged'}`, sql:

@@ -401,6 +401,21 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
   expect(fs.readFileSync(journal, 'utf8')).toBe(original);
 });
 
+it('leaves a release this machine’s runner went back from, until its block ends or a person names it', async () => {
+  const journal = path.join(home, 'runner', 'update.json');
+  fs.mkdirSync(path.dirname(journal), { recursive: true });
+  fs.writeFileSync(journal, JSON.stringify({ version: 1, nextCheckAt: 0, lastCheckAt: null, latestVersion: null, failures: 0,
+    blockedVersions: { [to]: { until: 1_000, reason: 'it did not stay up' } } }));
+  deps.now = () => 999;
+  for (const caller of ['automatic', 'manual'] as const)
+    expect(await updateBinary(caller, {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining('it did not stay up') });
+  expect([stages, fs.readFileSync(live, 'utf8')]).toEqual([0, from]);
+  expect(await updateBinary('manual', { targetVersion: to }, deps)).toMatchObject({ kind: 'adopted', version: to });
+  fs.writeFileSync(live, from);
+  deps.now = () => 1_000;
+  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'adopted', version: to });
+});
+
 it('restores prior provenance when marker durability fails after publication', async () => {
   const { atomicWriteFileSync } = await import('@myco/utils/atomic-write.js');
   expect((await adoptSource(sourceA)).kind).toBe('adopted');

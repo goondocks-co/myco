@@ -132,6 +132,16 @@ describe('typed processed fields', () => {
     expect(e.bucket.gets).toEqual([]);
   });
 
+  it('serves nothing of a deleted session, although its plan and attachment are still stored', async () => {
+    const e = fixture();
+    e.sqlite.query(`INSERT INTO attachments (project_id, attachment_id, session_id, event_id, blob_key, media_type, byte_size, created_at, token_id, received_at)
+      VALUES ('proj_1', 'shot', 's', 'shot-event', ?, 'image/png', 1, 1, 'upload-token', 1)`).run(HASH);
+    const statuses = async () => [(await e.get('plan')).status, (await e.get('attachment', 'shot')).status];
+    expect(await statuses()).toEqual([200, 200]);
+    e.sqlite.run("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('proj_1','s',2,'mem_machine_1')");
+    expect(await statuses()).toEqual([404, 404]);
+  });
+
   it('serves classified attachment images and downloads to another live member through their logical ID', async () => {
     const e = fixture();
     seedMemberRoleAccount(e.sqlite);

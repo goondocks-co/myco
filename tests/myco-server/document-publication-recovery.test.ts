@@ -9,7 +9,7 @@ import { ingestEvent, uploadBlob } from './helpers/capture.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
 import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/material.js';
 import { readDocumentStatus } from '@myco-server-worker/db/documents/status.js';
-import { documentBody } from '@myco-server-worker/content/session-pages.js';
+import { documentBody, STALE_LOCATOR } from '@myco-server-worker/content/session-pages.js';
 import { documentPromptTools } from '@myco-server-worker/content/session-turns.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
@@ -71,7 +71,7 @@ test('a locator issued before a tool moves refuses stale location and a fresh lo
     const stale = await fetchBody(old);
     expect(stale.status, target).toBe(409);
     expect(await stale.json(), target).toEqual({ error: 'stale_cursor' });
-    expect(await documentBody(env, 'project', 'session', 'tool-input', tool.id, old), target).toBe('stale');
+    expect(await documentBody(env, 'project', 'session', 'tool-input', tool.id, old), target).toBe(STALE_LOCATOR);
     expect(await documentBody(env, 'project', 'session', 'tool-input', tool.id, current), target).toBe(input);
     expect(await (await fetchBody(current)).text(), target).toBe(input);
     expect(await documentBody(env, 'project', 'session', 'tool-input', 'absent', current), target).toBeNull();

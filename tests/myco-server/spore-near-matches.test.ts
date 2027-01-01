@@ -51,8 +51,9 @@ async function project(embed: EmbeddingProvider['embed']) {
 
 it('falls back to a word search when the provider fails, and still answers a save when a read fails', async () => {
   const { f, env } = await project(async () => { throw new Error('provider down'); });
-  expect((await nearSpores(env, SCOPE, toSave(LINE), NOW)).map((match) => match.id)).toEqual(['shares']);
-  expect(await nearSpores({ ...env, db: { ...f.db, prepare: () => { throw new Error('storage down'); } } as never }, SCOPE, toSave(LINE), NOW)).toEqual([]);
+  const byWords = await nearSpores(env, SCOPE, toSave(LINE), NOW);
+  expect([byWords.matches.map((match) => match.id), byWords.searched]).toEqual([['shares'], false]);
+  expect(await nearSpores({ ...env, db: { ...f.db, prepare: () => { throw new Error('storage down'); } } as never }, SCOPE, toSave(LINE), NOW)).toEqual({ matches: [], searched: false });
 });
 
 it('leaves a neighbour out when it is retired between finding it and reading it', async () => {
@@ -60,11 +61,11 @@ it('leaves a neighbour out when it is retired between finding it and reading it'
   opened.push(f);
   f.sqlite.run(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a','agent','built-in',1,1)`);
   f.sqlite.run(`INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','candidate','a','Scheduler retries','gotcha',1)`);
-  expect((await nearSpores(f.serverEnv, { projectId: 'proj_1' }, toSave(LINE), NOW)).map((match) => match.id)).toEqual(['candidate']);
+  expect((await nearSpores(f.serverEnv, { projectId: 'proj_1' }, toSave(LINE), NOW)).matches.map((match) => match.id)).toEqual(['candidate']);
   const retire = () => { f.sqlite.run(`UPDATE spores SET status = 'obsolete', revision = revision + 1 WHERE id = 'candidate'`); };
   const byIds = changingAtStatement(f.db, 'spores.byIds', retire);
   const withSource = changingAtStatement(byIds.store, 'spores.byIdsWithSource', retire);
-  expect(await nearSpores({ ...f.serverEnv, db: withSource.store }, { projectId: 'proj_1' }, toSave(LINE), NOW)).toEqual([]);
+  expect(await nearSpores({ ...f.serverEnv, db: withSource.store }, { projectId: 'proj_1' }, toSave(LINE), NOW)).toEqual({ matches: [], searched: true });
   expect(byIds.landed() || withSource.landed()).toBe(true);
 });
 
@@ -75,5 +76,5 @@ it('ranks the word search inside one Project\'s active spores by how many of the
   spore('p', 'retired', 'scheduler retries', 3, 'superseded');
   spore('p', 'saved', 'scheduler retries', 4);
   spore('other', 'elsewhere', 'scheduler retries', 5);
-  expect((await nearSpores(f.serverEnv, SCOPE, toSave(LINE), NOW)).map((match) => match.id)).toEqual(['both', 'one']);
+  expect((await nearSpores(f.serverEnv, SCOPE, toSave(LINE), NOW)).matches.map((match) => match.id)).toEqual(['both', 'one']);
 });

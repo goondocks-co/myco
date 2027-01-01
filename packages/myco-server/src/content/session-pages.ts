@@ -197,20 +197,23 @@ const BODY_FIELD = { prompt: ['prompt', 'text'], response: ['reply', 'text'], 't
 type DocumentBodyKind = keyof typeof BODY_FIELD;
 export const isDocumentBodyKind = (kind: string): kind is DocumentBodyKind => Object.hasOwn(BODY_FIELD, kind);
 
+/** What a body read answers when its locator names a generation or location revision that is no longer live. */
+export const STALE_LOCATOR = Symbol('stale locator');
+
 /**
  * The complete body of one record the session's live document holds, found on the page its locator names: a prompt's
  * or reply's text, or a tool's input. A tool's output is its kept preview. Null when no live document or current revision holds the record;
- * `stale` when the locator's generation or location revision is no longer live.
+ * `STALE_LOCATOR` when the locator's generation or location revision is no longer live.
  */
 export async function documentBody(env: ContentStore, projectId: string, sessionId: string, kind: DocumentBodyKind, id: string,
-  at: PageLocator): Promise<string | null | 'stale'> {
+  at: PageLocator): Promise<string | null | typeof STALE_LOCATOR> {
   const doc = await SessionDocument.open(env, projectId, sessionId);
   if (doc === null) return null;
-  if (doc.generation !== at.generation) return 'stale';
+  if (doc.generation !== at.generation) return STALE_LOCATOR;
   const [recordKind, field] = BODY_FIELD[kind];
   const read = await doc.ownerPages(at.owner, at.page, 1);
   const page = read.pages.find(page => page.page === at.page);
   const record = page?.records.find((held) => held.k === recordKind && held.id === id);
   if (record !== undefined) return doc.body(record, field);
-  return at.revision === undefined || page?.revision !== at.revision ? 'stale' : null;
+  return at.revision === undefined || page?.revision !== at.revision ? STALE_LOCATOR : null;
 }

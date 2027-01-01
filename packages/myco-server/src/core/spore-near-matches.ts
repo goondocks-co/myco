@@ -36,12 +36,16 @@ interface NearMatch {
   same_lesson?: boolean;
 }
 
-async function semanticNeighbours(env: ServerEnv, scope: ProjectKey, line: string, limit: number): Promise<string[]> {
+/** What a save is told of its neighbours: the closest found, and whether every search for them ran. */
+export interface NearMatches { matches: NearMatch[]; searched: boolean }
+
+/** The neighbours by meaning; none where the Deployment has no provider, null where the search failed. */
+async function semanticNeighbours(env: ServerEnv, scope: ProjectKey, line: string, limit: number): Promise<string[] | null> {
   try {
     const semantic = await resolveSemanticSearch(env);
     if (semantic === null) return [];
     return (await semanticSearch(env.db, scope, semantic, ['spore'], { query: line, status: 'active' }, limit + 1)).hits.map((hit) => hit.id);
-  } catch { return []; }
+  } catch { return null; }
 }
 
 /** The line's longest words, which name what it is about. */
@@ -67,21 +71,23 @@ async function sameLesson(env: ServerEnv, scope: ProjectKey, saved: { id: string
   } catch { return []; }
 }
 
-/** The closest active spores to a saved one, closest first. A failure reads as no neighbours: the spore has landed, and its id must still reach the run. */
-export async function nearSpores(env: ServerEnv, scope: ProjectKey, saved: { id: string; line: string; content: string }, now: number, limit = NEAR_MATCH_LIMIT): Promise<NearMatch[]> {
+/** The closest active spores to a saved one, closest first. The spore has landed and its id must still reach the writer, so a search that fails is told of beside what was found, and never fails the save. */
+export async function nearSpores(env: ServerEnv, scope: ProjectKey, saved: { id: string; line: string; content: string }, now: number, limit = NEAR_MATCH_LIMIT): Promise<NearMatches> {
   const { id: savedId, line } = saved;
   try {
-    const close = (await semanticNeighbours(env, scope, line, limit)).filter((id) => id !== savedId);
+    const meaning = await semanticNeighbours(env, scope, line, limit);
+    const close = (meaning ?? []).filter((id) => id !== savedId);
     const words = (await sporesSharingWords(env, scope, matchWords(line), { limit: limit + 1, window: NEAR_MATCH_WINDOW })).filter((id) => id !== savedId);
     const rows = new Map((await listSporesByIds(env.db, scope, [...new Set([...close, ...words])])).map((row) => [row.id, row]));
     const unranked = words.filter((id) => rows.get(id)?.embedded === 0).slice(0, UNRANKED_LIMIT);
     const ids = [...new Set([...[...new Set([...close, ...words])].slice(0, limit), ...unranked])];
     const near = ids.flatMap((id) => { const row = rows.get(id); return row === undefined || row.status !== 'active' ? [] : [row]; });
     const same = await sameLesson(env, scope, saved, near, now);
-    return near.map((row, index) => {
+    const matches = near.map((row, index) => {
       const judged = same[index];
       return { id: row.id, revision: row.revision, observation_type: row.observationType,
         agent_line: row.agentLine ?? row.content.replace(/\s+/g, ' ').trim().slice(0, SPORE_PREVIEW_CHARS), ...(judged === undefined ? {} : { same_lesson: judged }) };
     });
-  } catch { return []; }
+    return { matches, searched: meaning !== null };
+  } catch { return { matches: [], searched: false }; }
 }

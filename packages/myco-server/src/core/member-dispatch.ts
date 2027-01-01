@@ -5,14 +5,13 @@ import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { refused } from '../db/index.js';
 import { RUN_SESSION_TOMBSTONED, deploymentTaskCeilingWindow } from '../db/runs/claim.js';
 import { CeilingReached, DispatchAdmissionRefused, prepareDispatch, dispatchPrepared } from './harness.js';
-import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
 import { RUNTIME_SERVED_TASKS } from './worker-selection.js';
 import type { ActorCeiling } from './runs.js';
 import { discoverCurationPreview, InvalidCurationContinuation } from './curation-preview.js';
 import { memberRunsPerDay } from './schedule-rules.js';
 import { curationDailyLimit } from './settings.js';
 import { emit } from '../telemetry.js';
-import { CURATION_TASK, runTimeoutForTask } from './task-catalogue.js';
+import { CURATION_TASK, taskTimeoutSeconds } from './task-catalogue.js';
 import { buildTaskInput } from './task-inputs.js';
 
 interface Viewer { actor: MemberWriteActor; now: number }
@@ -61,7 +60,7 @@ export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
   // An admin's bound, else the task's own budget, else the flat default. A member runs a task on its own budget.
   const timeoutSeconds = admin && request.timeoutSeconds !== undefined && request.timeoutSeconds > 0 && request.timeoutSeconds <= MAX_WORKER_RUN_SECONDS
     ? request.timeoutSeconds
-    : runTimeoutForTask(task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS;
+    : taskTimeoutSeconds(task);
   // Only the tasks the launch seam serves need one attached. A worker-served task queues whether or not a worker is.
   if (env.harnessLaunch === undefined && RUNTIME_SERVED_TASKS.includes(task)) return { kind: 'unavailable' } as const;
   if (task === CURATION_TASK && !admin) return { kind: 'curation_admin', dryRun } as const;

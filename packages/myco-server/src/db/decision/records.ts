@@ -67,10 +67,10 @@ const titles = read<[wanted: string], { kind: string; project_id: string; id: st
   sql: `WITH wanted(kind,project_id,id,doc) AS (SELECT DISTINCT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]') FROM json_each(?1))
     SELECT w.kind,w.project_id,w.id,w.doc,COALESCE(s.agent_line,${sporeOpeningSql('s.content')}) AS title FROM wanted w CROSS JOIN spores s ON s.project_id=w.project_id AND s.id=w.id WHERE w.kind='spore'
     UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,p.title||COALESCE(' / '||NULLIF(d.section_heading,''),'') FROM wanted w CROSS JOIN plans p ON p.project_id=w.project_id AND p.plan_key=w.id
-      LEFT JOIN search_documents d ON d.doc_id=w.doc AND d.project_id=w.project_id AND d.section_plan=w.id WHERE w.kind IN ('plan','chunk')
+      LEFT JOIN search_documents d ON d.doc_id=w.doc AND d.project_id=w.project_id AND d.section_plan=w.id WHERE w.kind IN ('plan','chunk') AND ${notTombstonedSql('p')}
     UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,c.headline FROM wanted w CROSS JOIN search_documents d ON d.doc_id=w.doc AND d.project_id=w.project_id AND d.kind='card'
-      CROSS JOIN turn_cards c ON c.project_id=d.project_id AND c.session_id=d.session_id AND c.turn_key=w.id WHERE w.kind='card'
-    UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session'`,
+      CROSS JOIN turn_cards c ON c.project_id=d.project_id AND c.session_id=d.session_id AND c.turn_key=w.id WHERE w.kind='card' AND ${notTombstonedSql('c')}
+    UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session' AND ${notTombstonedSql('s')}`,
 });
 /** The prompts notes were chosen for, by what is held of them now; a deleted session's hold nothing. */
 const prompts = read<[wanted: string], { id: string; preview: string | null }>({
