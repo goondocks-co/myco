@@ -21,7 +21,8 @@ function openerTarget(): HTMLElement | null {
 
 /**
  * The opener is captured before dialog children mount or receive autofocus. While a footer in it is `busy`, no way out
- * closes it: Escape, the backdrop, the close control and Cancel all wait for the answer.
+ * closes it: Escape, the backdrop, the close control and Cancel all wait for the answer. Nothing in it can be changed
+ * meanwhile either, so what it shows is what was sent.
  */
 export function Dialog({ open, defaultOpen, onOpenChange, ...props }: ComponentPropsWithoutRef<typeof DialogPrimitive.Root>) {
   const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
@@ -103,7 +104,7 @@ export const DialogContent = forwardRef<ElementRef<typeof DialogPrimitive.Conten
           <DialogPrimitive.Title className="t-h2 text-ink break-words">{title}</DialogPrimitive.Title>
           {description != null && <DialogPrimitive.Description className="t-small text-muted break-words">{description}</DialogPrimitive.Description>}
         </div>
-        {children}
+        <fieldset disabled={dialog?.busy} className="contents">{children}</fieldset>
         {!hideClose && (
           <DialogPrimitive.Close
             aria-label="Close"

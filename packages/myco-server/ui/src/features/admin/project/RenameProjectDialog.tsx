@@ -30,7 +30,7 @@ export function RenameProjectDialog({ project, onClose }: {
             <Input id="project-rename" value={name} maxLength={200} autoFocus onChange={(e) => setName(e.target.value)} />
           </label>
           {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-          <DialogFooter>
+          <DialogFooter busy={pending}>
             <Button variant="ghost" onClick={close}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={trimmed === ''} pending={pending}>Rename project</Button>
           </DialogFooter>

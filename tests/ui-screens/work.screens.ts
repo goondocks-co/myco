@@ -46,7 +46,7 @@ async function expectFixtureWeek(page: Page, role: 'admin' | 'member'): Promise<
 
   const learn = card(page, 'learn');
   await expect(learn.getByRole('heading', { level: 2 })).toHaveText(/^Learned 6 spores from \d+ sessions$/);
-  await expect(learn.getByRole('list', { name: 'Spores it wrote' }).getByRole('listitem')).toHaveCount(3);
+  await expect(learn.getByRole('list', { name: 'Spores it wrote' }).getByRole('link')).toHaveCount(3);
   const runs = learn.getByRole('list', { name: 'Latest learning runs' });
   await expect(runs.locator('[data-run-line="held"]')).toContainText('Held off: it was switched off for this project');
   await expect(runs).toContainText(role === 'member' ? 'by you' : 'by Lin');

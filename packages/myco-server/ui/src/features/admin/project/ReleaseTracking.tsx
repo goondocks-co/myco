@@ -226,7 +226,7 @@ function ReleaseTrackingForm({ projectId, row: shown, onClose }: { projectId: st
         </div>
       </Disclosure>
       {actions.save.error && <p role="alert" className="t-small text-bad">{releaseRefusalText(actions.save.error)}</p>}
-      <DialogFooter>
+      <DialogFooter busy={actions.save.isPending}>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="primary" pending={actions.save.isPending}>Save release tracking</Button>
       </DialogFooter>

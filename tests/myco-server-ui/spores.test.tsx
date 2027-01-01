@@ -155,6 +155,8 @@ describe('a spore’s article', () => {
       restored: () => article({ ...mine, status: 'active', revision: 2 }, { supersededBy: [], supersedes: [], resolution: { ...by, action: 'restore', reason: null } }),
     };
     let state: keyof typeof states = 'active';
+    let answerPost = () => {};
+    const posted = new Promise<void>((resolve) => { answerPost = resolve; });
     const sent: Array<[string, unknown]> = [];
     // The server names a member who joined with only their id by the GitHub login they sign in with.
     const named = { members: MEMBERS.members.map((m) => m.id === ADMIN.member.id ? { ...m, label: 'ada' } : m) };
@@ -163,6 +165,7 @@ describe('a spore’s article', () => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://s');
       if (init?.method === 'POST') {
         sent.push([url.pathname, JSON.parse(String(init.body))]);
+        await posted;
         state = url.pathname.endsWith('/retire') ? 'retired' : 'restored';
       }
       if (url.pathname === path || url.pathname.startsWith(`${path}/`)) return states[state]();
@@ -182,6 +185,9 @@ describe('a spore’s article', () => {
     expect(sent).toEqual([]);
     fireEvent.change(reason, { target: { value: 'The cache was removed' } });
     fireEvent.click(confirm);
+    // What was confirmed can't be edited while it is being saved.
+    await waitFor(() => expect(reason.matches(':disabled')).toBe(true));
+    answerPost();
     await waitFor(() => expect(document.querySelector('[data-spore-status]')?.textContent).toBe('Retired'));
     expect(sent).toEqual([[`${path}/retire`, { reason: 'The cache was removed', revision: 0 }]]);
     const note = document.querySelector('[data-spore-retired]')!;
