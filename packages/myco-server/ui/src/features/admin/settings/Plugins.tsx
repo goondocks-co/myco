@@ -32,13 +32,14 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 }
 
 /** What a plugin adds to Myco, read from its manifest. */
-function Adds({ manifest: { recognise: { servers = [], commands = [] }, show, lineage } }: { manifest: PluginManifest }) {
+function Adds({ manifest: { recognise: { servers = [], commands = [] }, show, messages, lineage } }: { manifest: PluginManifest }) {
   const words = [...new Set(Object.values(show?.actions ?? {}))];
   return (
     <dl className="flex flex-col gap-s3">
       {servers.length > 0 && <Fact term={servers.length > 1 ? 'MCP servers' : 'MCP server'}><span className="t-mono break-words">{servers.join(', ')}</span></Fact>}
       {commands.length > 0 && <Fact term={commands.length > 1 ? 'Commands' : 'Command'}><span className="t-mono break-words">{commands.join(', ')}</span></Fact>}
       <Fact term="What it says">{words.length === 0 ? 'Only how often it was used' : <ChipGroup items={words} />}</Fact>
+      {messages !== undefined && <Fact term="Messages">Shows each message it brings into a session as its sender’s prompt</Fact>}
       {lineage !== undefined && <Fact term="Sessions">Shows which sessions handed each other work</Fact>}
     </dl>
   );

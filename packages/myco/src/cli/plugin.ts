@@ -18,8 +18,10 @@ export function run([verb, file, ...rest]: string[]): boolean {
     process.stdout.write(['Myco can not use this manifest:', ...read.problems.map((problem) => `  ${terminalSafe(problem)}`), ''].join('\n'));
     return false;
   }
-  const { name, recognise: { servers = [], commands = [] }, show } = read.plugin;
+  const { name, recognise: { servers = [], commands = [] }, show, messages, lineage } = read.plugin;
   const known = [...servers.map((server) => `the MCP server ${server}`), ...commands.map((command) => `the command ${command}`)].join(', ');
-  process.stdout.write(`Myco can use this manifest. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.\n`);
+  process.stdout.write(`Myco can use this manifest. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.\n`
+    + (messages === undefined ? '' : 'It shows each message the tool brings into a session as its sender’s prompt.\n')
+    + (lineage === undefined ? '' : 'It shows which sessions handed each other work.\n'));
   return true;
 }

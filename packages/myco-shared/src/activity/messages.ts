@@ -70,9 +70,9 @@ export function messagesIn(text: string, plugins: readonly PluginManifest[]): Pl
     at = end;
     const { plugin, marks: { person, sender, question } } = of;
     const held = new Map([...given.matchAll(ATTRIBUTE)].map(([, name, value]) => [name!, unescaped(value!)]));
-    const said = body.map((line) => line.replace(/^> ?/, '')).join('\n').trim(), key = question === undefined ? '' : `${plugin} ${held.get(question.key) ?? ''}`;
+    const said = body.map((line) => line.replace(/^> ?/, '')).join('\n').trim(), asked = question && held.get(question.key), key = `${plugin} ${asked}`;
     if (said === '') continue;
-    if (tag === question?.tag) questions.set(key, said);
+    if (tag === question?.tag) { if (asked !== undefined) questions.set(key, said); }
     else found.push({ plugin, from: held.get(person.attribute) === person.is ? null : clipped((held.get(sender) ?? '').trim(), NAME_CHARS) || 'another agent', text: said, question: questions.get(key) ?? null });
   }
   return found;

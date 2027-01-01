@@ -134,7 +134,7 @@ function Outline({ rows, now, children }: { rows: readonly TurnRow[]; now: numbe
 export interface TurnRailProps {
   learningAgedOut?: boolean;
   search: ConversationQuery;
-  /** The declared tools the session used. */
+  /** The declared tools that have a turn here. */
   tools: readonly string[];
   filter: TurnFilter;
   onFilter: (filter: TurnFilter) => void;

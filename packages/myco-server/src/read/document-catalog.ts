@@ -148,6 +148,8 @@ interface DocumentCounters {
   mycoCalls: number;
   /** How often the session used each declared tool, by the tool's id. */
   toolsUsed: Record<string, number>;
+  /** The tools that have a turn here, by a call or by a message one brought: what the turns can be filtered by. */
+  toolsWithTurns: string[];
   plans: number;
   attachments: number;
   lastRecordAt: number | null;
@@ -161,7 +163,7 @@ export async function documentCounters(db: RelationalStore, scope: ProjectKey, s
     toolEvidenceReady: Number(row.tool_evidence_ready) === 1, nestedToolCalls: Number(row.nested_tools), turns: Number(row.turns), userTurns: Number(row.user_turns),
     scriptCalls: Number(row.script_calls), unplacedToolCalls: Number(row.unplaced_tool_calls), toolsByName: JSON.parse(row.tools_by_name) as DocumentCounters['toolsByName'],
     prompts: Number(row.prompts), instructionPrompts: Number(row.instruction_prompts), userPrompts: Number(row.person_entries), replies: Number(row.replies), toolCalls: Number(row.tool_calls),
-    failedTools: Number(row.failed_tools), filesEdited: Number(row.files_edited), mycoCalls: Number(row.myco_calls), toolsUsed: toolsUsed(Number(row.myco_calls), row.tools_used), plans: Number(row.plans), attachments: Number(row.attachments), lastRecordAt: (row.last_record_at as number | null) ?? null,
+    failedTools: Number(row.failed_tools), filesEdited: Number(row.files_edited), mycoCalls: Number(row.myco_calls), toolsUsed: toolsUsed(Number(row.myco_calls), row.tools_used), toolsWithTurns: JSON.parse(row.tools_with_turns) as string[], plans: Number(row.plans), attachments: Number(row.attachments), lastRecordAt: (row.last_record_at as number | null) ?? null,
     firstPrompt: (row.first_prompt as string | null) ?? null,
   };
 }

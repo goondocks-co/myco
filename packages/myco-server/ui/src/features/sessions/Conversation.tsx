@@ -4,7 +4,6 @@ import { Button, COMPACT_QUERY, EmptyState, ErrorState, LoadingState } from '../
 import { useConversationSearch } from '../../hooks/use-conversation-search';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { TURN_FILTERS, useNamedTurn, useTurnOutline, type TurnFilter, type TurnOrder, type TurnRow } from '../../hooks/use-sessions';
-import { usedTools } from '@goondocks/myco-shared/activity/words';
 import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { useConversationQuery } from './ConversationSearch';
 import { TurnReader } from './Turn';
@@ -17,7 +16,7 @@ export const TURN_ORDER_KEY = 'order';
 /** A session with fewer typed prompts than this, among other turns, opens on every turn. */
 const FEW_TYPED_PROMPTS = 3;
 
-const asFilter = (value: string | null, toolsUsed: Readonly<Record<string, number>> = {}): TurnFilter | null => value !== null && ((TURN_FILTERS as readonly string[]).includes(value) || (toolsUsed[value] ?? 0) > 0) ? value : null;
+const asFilter = (value: string | null, tools: readonly string[]): TurnFilter | null => value !== null && ((TURN_FILTERS as readonly string[]).includes(value) || tools.includes(value)) ? value : null;
 
 function inFilter(turn: TurnRow, filter: TurnFilter): boolean {
   if (filter === 'you') return turn.origin === 'user';
@@ -36,8 +35,8 @@ export interface ConversationProps {
   /** What the turns with no summary wait for, where something holds them. */
   summariesWait?: string | null;
   contexts?: Record<string, { subagents: number }>;
-  /** How often the session used each declared tool. */
-  toolsUsed: Readonly<Record<string, number>> | undefined;
+  /** The tools that have a turn here; absent where a Deployment does not tell them. */
+  toolsWithTurns: readonly string[] | undefined;
   /** How many prompts the session holds, of every origin. */
   turnsTotal: number;
   /** How many of them a person typed. */
@@ -53,12 +52,12 @@ export interface ConversationProps {
  * turn's body is read. `?turn=` names the open turn, and a link to one opens the
  * outline around it.
  */
-export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, summariesWait = null, toolsUsed, turnsTotal, typedTotal, author, now }: ConversationProps) {
+export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, summariesWait = null, toolsWithTurns = [], turnsTotal, typedTotal, author, now }: ConversationProps) {
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
   const wanted = params.get('turn');
   const plugins = useDeclaredPlugins();
-  const requested = asFilter(params.get(TURN_FILTER_KEY), toolsUsed);
+  const requested = asFilter(params.get(TURN_FILTER_KEY), toolsWithTurns);
   const order: TurnOrder = params.get(TURN_ORDER_KEY) === 'asc' ? 'asc' : 'desc';
 
   // The turn the address named when the page opened; the outline stays centred on it until asked to move or filtered anew.
@@ -179,7 +178,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
         <TurnRail learningAgedOut={learningAgedOut}
           ref={listRef}
           search={search}
-          tools={usedTools(plugins, toolsUsed).map(({ tool }) => tool)}
+          tools={plugins.map(({ id }) => id).filter((id) => toolsWithTurns.includes(id))}
           filter={filter}
           onFilter={setFilter}
           order={order}

@@ -170,6 +170,6 @@ test('each turn no person typed leads with what it was, from its own file read, 
       await publish(now + 1_500_000);
       expect((await get(`${session}/turns?origins=agent_dispatch`)).rows.at(-1).lead).toBe('Another agent: Your message is in /work/message.md. Read that whole file now.');
     }
-    expect(turnLead({ promptId: 'p', origin: 'system', preview: '<task-notification> <task-id>b1</task-id> <tool-use-id>t', leadFacts: null }, { agent: null, launched: false, openingTurn: null })).toBe('System: task notification');
+    expect(turnLead({ promptId: 'p', origin: 'system', preview: '<task-notification> <task-id>b1</task-id> <tool-use-id>t', leadFacts: null }, { agent: null, launched: false, openedByAnother: false, openingTurn: null })).toBe('System: task notification');
   } finally { fixture.sqlite.close(); }
 });

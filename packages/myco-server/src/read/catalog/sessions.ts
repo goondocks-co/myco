@@ -164,7 +164,7 @@ const sessions_text = (value: unknown): string | null => (value as string | null
 const sessions_num = (value: unknown): number | null => (value as number | null) ?? null;
 
 /** An untitled session's opening turn, as the read's `opening_turn` column holds it. */
-type sessions_OpeningTurn = { id: string; origin: string | null; claim: string | null; preview: string | null; facts: string | null; launched: number };
+type sessions_OpeningTurn = { id: string; origin: string | null; claim: string | null; preview: string | null; facts: string | null; launched: number; openedByAnother: number };
 
 /** The lead of an untitled session's opening turn when it is an instruction no person typed; null otherwise. */
 function sessions_openingLead(row: Record<string, unknown>): string | null {
@@ -173,7 +173,7 @@ function sessions_openingLead(row: Record<string, unknown>): string | null {
   const origin = turn.origin ?? 'user';
   if (turn.claim === 'context' || !isInstructionOrigin(origin)) return null;
   return turnLead({ promptId: turn.id, origin, preview: turn.preview, leadFacts: turn.facts },
-    { agent: sessions_text(row.agent), launched: turn.launched === 1, openingTurn: turn.id });
+    { agent: sessions_text(row.agent), launched: turn.launched === 1, openedByAnother: turn.openedByAnother === 1, openingTurn: turn.id });
 }
 
 function sessions_toSession(row: Record<string, unknown>, projectId: string, nowMs?: number, quietBefore?: number): sessions_SessionRow {

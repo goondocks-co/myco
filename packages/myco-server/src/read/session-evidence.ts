@@ -32,7 +32,7 @@ export function sessionEvidence(agent: string | null, counts: Awaited<ReturnType
     fileEdits, filesEdited: observedFilesEdited, observedFilesEdited,
     turns: counts?.turns ?? 0, personTurns: counts?.userTurns ?? 0, promptEntries: counts?.prompts ?? 0,
     nestedToolCalls: counts?.nestedToolCalls ?? 0,
-    counts: { userPrompts: counts?.userPrompts ?? 0, mycoCalls: visible('mycoCalls'), toolsUsed, prompts: counts?.prompts ?? 0,
+    counts: { userPrompts: counts?.userPrompts ?? 0, mycoCalls: visible('mycoCalls'), toolsUsed, toolsWithTurns: counts?.toolsWithTurns ?? [], prompts: counts?.prompts ?? 0,
       promptEntries: counts?.prompts ?? 0, toolCalls, failedTools: visible('failedTools'),
       responses: counts?.replies ?? 0, plans: counts?.plans ?? 0, attachments: counts?.attachments ?? 0 } };
 }
