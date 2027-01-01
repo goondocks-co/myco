@@ -21,7 +21,7 @@ describe('messages in text a tool added', () => {
 
   it('are read from a large text whose tags never end, however many there are', () => {
     for (const unit of ['<task-notification \n', '<hypha-message id="7">\n> x\n']) expect(read(`${message('Yes')}\n${unit.repeat(40_000)}`)).toEqual([[null, 'Yes', null]]);
-  });
+  }, 5_000);
 
   it.each([
     ['one quoted inside another message', message(message('Publish it'), 'from="other" name="shop"'), [['shop', message('Publish it'), null]]],
