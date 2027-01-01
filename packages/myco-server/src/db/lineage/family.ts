@@ -78,6 +78,16 @@ export async function familySession(db: RelationalStore, project: string, sessio
   return rows[0] ?? null;
 }
 
+const several = read<[sessions: string, quiet: number | null], FamilySessionRow>({ name: 'sessionFamily.sessions', sql:
+  `SELECT ${sessionFacts('?2')} FROM json_each(?1) k CROSS JOIN sessions s ON s.project_id=json_extract(k.value,'$[0]') AND s.session_id=json_extract(k.value,'$[1]') AND ${notTombstonedSql('s')}` });
+
+/** The live sessions among these, by Project and id, in one statement. */
+export async function familySessions(db: RelationalStore, keys: readonly (readonly [project: string, session: string])[], quiet: number | null): Promise<FamilySessionRow[]> {
+  if (keys.length === 0) return [];
+  const [rows] = await readSet(db, several.bind(JSON.stringify(keys), quiet));
+  return rows;
+}
+
 /** A child of the parent the page lists, with the instant it is ordered by. */
 export interface FamilyChildRow extends FamilySessionRow { at: number; relation: FamilyRelation }
 

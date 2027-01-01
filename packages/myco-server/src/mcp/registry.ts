@@ -21,7 +21,7 @@ import { administratorTool, signalsTool, projectChange, projectsTool, projectToo
 import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity } from './tools/cortex.js';
-import { handlePlans, handlePlanSave, isPlanStatusOnly } from './tools/plans.js';
+import { handlePlans, handlePlanReceive, handlePlanSave, isPlanStatusOnly } from './tools/plans.js';
 import { handleSessions } from './tools/sessions.js';
 import { handleSkills } from './tools/skills.js';
 import { sporeEraseTool } from './tools/spore-erase.js';
@@ -97,7 +97,8 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
   },
   myco_plans: {
     defaultOp: 'list',
-    ops: { list: reads(handlePlans, ['member', 'grant'], 'plan'), get: reads(handlePlans, ['member', 'grant'], 'plan'), save: change('savePlan', handlePlanSave, 'plan', planSaveAction, ['content', 'title', 'tags', 'source_path'], ['member']), ...notServed('myco_plans') },
+    ops: { list: reads(handlePlans, ['member', 'grant'], 'plan'), get: reads(handlePlans, ['member', 'grant'], 'plan'), save: change('savePlan', handlePlanSave, 'plan', planSaveAction, ['content', 'title', 'tags', 'source_path'], ['member']),
+      receive: change('receivePlan', handlePlanReceive, 'plan', 'capture', [], ['member']), ...notServed('myco_plans') },
   },
   myco_sessions: { defaultOp: 'list', ops: { list: reads(handleSessions, ['member', 'grant']), get: reads(handleSessions, ['member', 'grant']) } },
   myco_skills: { defaultOp: 'list', ops: { list: reads(handleSkills, ['member', 'grant']), get: reads(handleSkills, ['member', 'grant']) } },

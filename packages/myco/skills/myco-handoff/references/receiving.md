@@ -5,9 +5,12 @@ resume the work.
 
 ## 1. Read and parse the handoff
 
-`myco_plans({"op":"get","id":"<plan-id>"})` → in the returned `content`, find the
-block between `<!-- myco-handoff:start -->` and `<!-- myco-handoff:end -->`.
-Parse out:
+`myco_plans({"op":"receive","id":"<plan-id>","project":"<project id>","session_id":"<this session id>"})`
+→ it answers the plan as `get` does, and Myco keeps that this session was given
+the work, so both sessions show each other. If the server does not know
+`receive`, or this session is not captured, use `op: "get"` with the same id.
+In the returned `content`, find the block between
+`<!-- myco-handoff:start -->` and `<!-- myco-handoff:end -->`. Parse out:
 
 - **Generated** (timestamp)
 - **Source session** (id)
@@ -107,7 +110,7 @@ work.
 ## CLI fallback (no MCP)
 
 ```bash
-myco tool call myco_plans --credential registry --json --input '{"op":"get","id":"<plan-id>"}'
+myco tool call myco_plans --credential registry --json --input '{"op":"receive","project":"<project id>","session_id":"<this session id>","id":"<plan-id>"}'
 myco tool call myco_plans --credential registry --json --input '{"op":"save","project":"<project id>","session_id":"<this session id>","id":"<plan-id>","status":"in_progress"}'
 ```
 

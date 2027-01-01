@@ -60,6 +60,25 @@ const saved = (row: ProjectPlanRow, logicalKey: string) => ({
   updated_at: row.updatedAt,
 });
 
+/** One plan with its text. */
+function inFull(row: ProjectPlanRow, content: string | null) {
+  const resolution = row.resolution === null ? {} : { resolution: { note: row.resolution.note, resolved_at: row.resolution.resolvedAt,
+    superseded_by: row.resolution.supersededBy, evidence: row.resolution.evidence } };
+  return { ...summary(row), ...resolution, content };
+}
+
+/** Answers the plan as `get` does, and whether it handed work over and from which session. */
+export async function handlePlanReceive(input: ToolInput, { receive }: ToolChange<'receivePlan'>): Promise<unknown> {
+  const id = str(input.id), sessionId = str(input.session_id);
+  if (id === undefined) return failure('id is required for op: receive');
+  if (sessionId === undefined) return failure('session_id is required for op: receive');
+  const received = await receive(id, sessionId);
+  if (received === 'no_session') return failure(`Not received: session_id names no session this machine captured in this project. Next call: ${PLAN_BODY_CALL} to read the plan without receiving it.`);
+  if (received === null) return failure('Plan not found');
+  return { ...inFull(received.row, received.content), handed_over_by: received.from,
+    ...(received.handsOver && received.from === null ? { not_linked: 'The handoff names no session that saved this plan itself, so no link is kept. The work can go on.' } : {}) };
+}
+
 export async function handlePlans(input: ToolInput, { db, key, content }: Pick<ToolReader, 'db' | 'key' | 'content'>): Promise<unknown> {
   const op = input.op ?? 'list';
 
@@ -67,10 +86,7 @@ export async function handlePlans(input: ToolInput, { db, key, content }: Pick<T
     const id = str(input.id);
     if (id === undefined) return failure('id is required for op: get');
     const row = await getPlan(db, key, id);
-    if (row === null) return failure('Plan not found');
-    const resolution = row.resolution === null ? {} : { resolution: { note: row.resolution.note, resolved_at: row.resolution.resolvedAt,
-      superseded_by: row.resolution.supersededBy, evidence: row.resolution.evidence } };
-    return { ...summary(row), ...resolution, content: await processedBody(content, key, 'plan', row.planKey) };
+    return row === null ? failure('Plan not found') : inFull(row, await processedBody(content, key, 'plan', row.planKey));
   }
 
   if (input.id !== undefined && input.session !== undefined) return failure('Pass either id or session, not both');

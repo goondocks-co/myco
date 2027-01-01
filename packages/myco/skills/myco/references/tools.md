@@ -55,7 +55,9 @@ An external agent with a per-project access key reaches `list` and `get` here, a
 
 ## myco_plans
 
-`list` (default), `get`, `save`. Retain an unused plan as `abandoned`.
+`list` (default), `get`, `save`, `receive`. Retain an unused plan as `abandoned`.
+
+`receive` takes over a plan that carries a handoff: with `id`, `project` and the current `session_id`, it answers the plan as `get` does and keeps that this session was given the work, so both sessions show each other.
 
 `save` requires `project` and the current `session_id`. Create with content and exactly one of `source_path` (file-backed) or `plan_key` (non-file-backed); update by `id` to preserve identity. Content is optional on update: omitting it makes the call a status-only transition. Status runs `active` (written, not started) → `in_progress` (being worked) → `completed` or `abandoned`.
 

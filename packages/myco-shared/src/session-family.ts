@@ -13,6 +13,9 @@ export type RelatedSession = { outside: false; projectId: string; sessionId: str
 
 /** The marker's name on its own, as a heading or a list entry names it. */
 export const OUTSIDE_SESSION_NAME = 'A session you can’t see';
+/** What passed, as said of the other session: `Was given “Publish the price field”`. */
+export const exchangeWords = ({ given, title }: FamilyExchange): string => `${given ? 'Was given' : 'Gave it'} ${title === null ? 'work' : `“${title}”`}`;
+
 /** The marker inside a sentence. */
 export const OUTSIDE_SESSION_WORDS = 'a session you can’t see';
 
@@ -47,6 +50,14 @@ export interface FamilyChild { relation: FamilyRelation; session: FamilySession 
 /** A thread inside the anchor, recorded by its harness: listed in its family, never a session and never counted as one. */
 export interface FamilyThread { id: string; source: 'transcript' | 'hook'; label: string | null; at: number }
 
+/**
+ * One thing that passed between the session read and another: work handed from one to the other. `given` when the
+ * session read gave it. `through` is the declared tool that says so, by id; `title` names the work where Myco holds it.
+ */
+export interface FamilyExchange { kind: 'handed_work'; given: boolean; title: string | null; through: string; at: number }
+/** A session the one read worked with, and what passed between them, newest first. */
+export interface FamilyCounterpart { session: FamilySession; exchanges: FamilyExchange[] }
+
 export interface SessionFamily {
   /** The session read. */
   session: FamilySession;
@@ -70,6 +81,8 @@ export interface SessionFamily {
   children: FamilyChild[];
   /** The next page of `of`'s children, bound to this Project, anchor and parent; null on the last page. */
   cursor: string | null;
+  /** The sessions it worked with, as far as the viewer may be told their names; with the anchor's own children, on the first page only. */
+  workedWith: { rows: FamilyCounterpart[]; more: boolean } | null;
   /** The threads inside the anchor, on the first page only; `more` when the bound stopped the list. */
   threads: { rows: FamilyThread[]; more: boolean } | null;
 }

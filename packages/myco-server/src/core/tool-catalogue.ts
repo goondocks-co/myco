@@ -111,7 +111,7 @@ export const UNSERVED_OPS: Readonly<Partial<Record<ServedTool, Readonly<Record<s
  * neither imports the registry.
  */
 export const WRITE_OPS: Readonly<Partial<Record<AnyTool, readonly string[]>>> = {
-  myco_plans: ['save'],
+  myco_plans: ['save', 'receive'],
   myco_spores: ['save', 'supersede', 'consolidate', 'obsolete', 'erase', 'retrieval_check_now', 'retrieval_question_add', 'retrieval_question_remove'],
   myco_outcomes: ['report'],
   // `report` is absent deliberately: a dry run does its work, writes nothing,

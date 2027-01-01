@@ -11,6 +11,7 @@ import { GITHUB_APP_TABLES } from './github-app/table-declarations.js';
 import { IDENTITY_TABLES } from './identity/table-declarations.js';
 import { INSIGHTS_TABLES } from './insights/table-declarations.js';
 import { LEARNING_TABLES } from './learning/table-declarations.js';
+import { LINEAGE_TABLES } from './lineage/table-declarations.js';
 import { MAINTENANCE_TABLES } from './maintenance/table-declarations.js';
 import { META_TABLES } from './meta/table-declarations.js';
 import { PLANS_TABLES } from './plans/table-declarations.js';
@@ -44,6 +45,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...IDENTITY_TABLES,
   ...INSIGHTS_TABLES,
   ...LEARNING_TABLES,
+  ...LINEAGE_TABLES,
   ...MAINTENANCE_TABLES,
   ...META_TABLES,
   ...PLANS_TABLES,
@@ -65,7 +67,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
 
 export const SESSION_DELETION_ORDER: readonly string[] = [
   'agent_reports', 'agent_runs', 'run_subject_interruptions', 'knowledge_release_state',
-  'plans', 'turn_cards', 'attachments', 'session_artifacts',
+  'plans', 'turn_cards', 'attachments', 'session_artifacts', 'session_evidence',
   'spore_injections', 'session_served_items', 'prompt_context_answers', 'context_delivery_anchors',
   'tool_prompt_links', 'session_injections', 'prompt_identity_conflicts', 'extraction_acks',
   'run_reads', 'run_served_material', 'learning_sessions', 'session_title_work',

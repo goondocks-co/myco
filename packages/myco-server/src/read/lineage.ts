@@ -1,17 +1,18 @@
 import type { familyRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../core/adapters.js';
 import type {
-  FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, SessionFamily,
+  FamilyChainEnd, FamilyChild, FamilyExchange, FamilyRelation, FamilySession, SessionFamily,
 } from '@goondocks/myco-shared/session-family';
 import { fromBase64, toBase64Url } from '../base64.js';
 import { binaryOrder, type AdmittedProjects, type MaskedSource, type ProjectKey } from './scope.js';
 import {
-  FAMILY_CHAIN_DEPTH, familyChain, familyChildren, familySession, familyThreads, newestFamilyChildren,
+  FAMILY_CHAIN_DEPTH, familyChain, familyChildren, familySession, familySessions, familyThreads, newestFamilyChildren,
   type ChildKey, type FamilyChainRow, type FamilyChildRow, type FamilySessionRow,
 } from '../db/lineage/family.js';
 import { sessions_labelFallback, sessions_sessionLabel } from './catalog/sessions.js';
 import { relationsOf, type Elsewhere } from '../core/lineage/relations.js';
 import { projectNames, rowKey } from '../db/lineage/elsewhere.js';
+import { exchangesOf } from '../db/lineage/evidence.js';
 import { elsewhereFor } from './related.js';
 
 export { FAMILY_CHAIN_DEPTH };
@@ -25,6 +26,8 @@ export const FAMILY_PAGE_MAX = 100;
 export const FAMILY_PAGE_DEFAULT = 50;
 /** The most threads the first page lists. */
 export const FAMILY_THREADS_SHOWN = 20;
+/** The most exchanges with other sessions the first page tells of. */
+export const FAMILY_EXCHANGES_SHOWN = 50;
 
 export interface FamilyRequest {
   /** Whose children to list: the anchor (default), a session on its chain, or the session it continues; the nearest by that id. */
@@ -150,10 +153,18 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
   const window = ordered.slice(0, limit);
   const more = ordered.length > limit;
   const last = window.at(-1);
-  const shown = window.filter((row) => !held.has(keyOf(row))), unasked: FamilySessionRow[] = [...shown, ...(continuedRow === null ? [] : [continuedRow])];
+  const exchanges = request.cursor !== undefined || parent !== anchor ? null : await exchangesOf(db, viewer, { project: scope.projectId, session: sessionId, limit: FAMILY_EXCHANGES_SHOWN + 1 });
+  const met = new Map<string, { session: FamilySessionRow; exchanges: FamilyExchange[] }>();
+  const others = new Map((exchanges ?? []).map((row) => [rowKey(row.project_id, row.session_id), [row.project_id, row.session_id] as const]));
+  for (const session of await familySessions(db, [...others.values()], request.quietBefore)) met.set(keyOf(session), { session, exchanges: [] });
+  for (const row of exchanges?.slice(0, FAMILY_EXCHANGES_SHOWN) ?? []) {
+    met.get(rowKey(row.project_id, row.session_id))?.exchanges.push({ kind: 'handed_work', given: row.given === 1, title: row.title, through: row.source, at: row.at });
+  }
+  const shown = window.filter((row) => !held.has(keyOf(row)));
+  const unasked: FamilySessionRow[] = [...shown, ...(continuedRow === null ? [] : [continuedRow]), ...[...met.values()].map(({ session }) => session)];
   const [found, names] = await Promise.all([
     elsewhereFor(db, viewer, unasked, (row) => row.project_id),
-    projectNames(db, [...held.values(), ...shown].map((row) => row.project_id).filter((project) => project !== scope.projectId)),
+    projectNames(db, [...held.values(), ...unasked].map((row) => row.project_id).filter((project) => project !== scope.projectId)),
   ]);
   const sessionOf = (row: FamilySessionRow) => familySessionOf(row, { names, starter: unasked.includes(row) ? found : chain.starter });
 
@@ -170,6 +181,11 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
     of,
     children: shown.map((row): FamilyChild => ({ relation: row.relation, session: sessionOf(row) })),
     cursor: more && last !== undefined ? encodeFamilyCursor(scope.projectId, sessionId, keyOf(parent), { at: last.at, sessionId: last.session_id, projectId: last.project_id }) : null,
+    workedWith: exchanges === null ? null : {
+      // In the order of each one's newest exchange.
+      rows: [...others.keys()].flatMap((key) => met.get(key) ?? []).filter((row) => row.exchanges.length > 0).map(({ session, exchanges: between }) => ({ session: sessionOf(session), exchanges: between })),
+      more: exchanges.length > FAMILY_EXCHANGES_SHOWN,
+    },
     threads: threads === null ? null : {
       rows: threads.slice(0, FAMILY_THREADS_SHOWN).map((row) => ({ id: row.thread_id, source: row.source, label: row.label === null || mask === null ? null : mask(row.label), at: row.at })),
       more: threads.length > FAMILY_THREADS_SHOWN,

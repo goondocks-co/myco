@@ -75,6 +75,16 @@ export const sessionFamilyParity: ParityScenario = {
     expect([byBytes.children, after.children].map((page) => page.map((child) => child.session.sessionId))).toEqual([[id('mid'), id('unicode-\ue000')], [id('unicode-😀')]]);
     expect(await tool(target, id('root'), { limit: 2, cursor: byBytes.cursor })).toEqual(after);
 
+    // Work handed on through a plan: received twice, told once from both ends, by the page and the tool, beside the relations.
+    const saved = await mcp<{ id: string }>(target, 'myco_plans', { op: 'save', session_id: id('leaf'), plan_key: id('plan'), title: 'Publish the price field',
+      content: `# Price\n<!-- myco-handoff:start -->\n- **Source session:** ${id('leaf')}\n<!-- myco-handoff:end -->` });
+    for (let i = 0; i < 2; i++) expect((await mcp(target, 'myco_plans', { op: 'receive', id: saved.id, session_id: id('next') })).handed_over_by).toBe(id('leaf'));
+    for (const [name, other, given] of [['leaf', 'next', true], ['next', 'leaf', false]] as const) {
+      const told = await route(target, ownerHeaders, id(name));
+      expect(told.workedWith?.rows.map(({ session, exchanges }) => [session.sessionId, exchanges.map((one) => [one.given, one.title, one.through])])).toEqual([[id(other), [[given, 'Publish the price field', 'myco']]]]);
+      expect(await tool(target, id(name))).toEqual(told);
+    }
+
     // The report store, empty and then full with a report naming another lead: the family is unchanged.
     const before = await Promise.all(['mid', 'leaf'].map((name) => route(target, ownerHeaders, id(name))));
     await enterProjects(target, MEMBER_ID, target.projectId);

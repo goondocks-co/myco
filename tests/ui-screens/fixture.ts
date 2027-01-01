@@ -213,11 +213,12 @@ export const OUTCOME_ARTIFACTS = [
   { kind: 'deploy', artifact_id: 'dep_20261019_preview', url: 'https://preview-oct-nineteen.myco-example-account.workers.dev/projects/myco/sessions/recent' },
 ] as const;
 
-const PLANS: Array<{ project: ProjectKey; session: number; status: (typeof PLAN_STATUSES)[number]; title: string; path: string; content: string; tags?: string[] }> = [
+const PLANS: Array<{ project: ProjectKey; session: number; status: (typeof PLAN_STATUSES)[number]; title: string; path: string; content: string; tags?: string[]; /** The session that takes its work over from the one that wrote it. */ handedTo?: number }> = [
   { project: 'myco', session: 13, status: 'in_progress', title: 'Myco’s work as outcomes', path: 'docs/plans/work-outcomes.md', tags: ['dashboard', 'outcomes'], content: '# Myco’s work as outcomes\n\n- [x] Group runs by task\n- [ ] Fold index upkeep into one line\n- [ ] Show failures with cause and next step' },
   { project: 'myco', session: 1, status: 'active', title: 'One filter bar on every list page', path: 'docs/plans/filter-bar.md', content: '# One filter bar\n\n- [ ] Sessions\n- [ ] Knowledge\n- [ ] Myco’s work' },
   { project: 'ledger', session: 4, status: 'completed', title: 'Speed up the monthly close report', path: 'docs/plans/close-report.md', content: '# Close report\n\n- [x] Find the scan\n- [x] Add the covering index\n- [x] Confirm on staging' },
   { project: 'field-notes', session: 3, status: 'abandoned', title: 'Last-writer-wins offline sync', path: 'docs/plans/lww-sync.md', content: '# Last-writer-wins\n\nDropped in favour of per-field merge.' },
+  { project: 'myco', session: 13, handedTo: OUTCOME_SESSION, status: 'completed', title: 'Group runs by task', path: 'docs/plans/group-runs.md', content: '# Group runs by task' },
 ];
 
 /**
@@ -470,9 +471,19 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
     const planKey = await uuidv5('plan', idOf(plan.project), plan.path);
     const at = now - session.startedAgo * MINUTE + 5 * MINUTE;
     await post(session.machine, plan.project, sessionIds[plan.session]!, 'plan', {
-      planKey, promptId: lastPrompt[plan.session], title: plan.title, content: plan.content, originPath: plan.path, status: plan.status,
+      planKey, promptId: lastPrompt[plan.session], title: plan.title, originPath: plan.path,
+      content: plan.handedTo === undefined ? plan.content : `${plan.content}\n\n<!-- myco-handoff:start -->\n## Handoff\n- **Source session:** ${sessionIds[plan.session]}\n<!-- myco-handoff:end -->`,
+      status: plan.status,
       ...(plan.tags === undefined ? {} : { tags: plan.tags }),
     }, at);
+    if (plan.handedTo === undefined) continue;
+    const body = await expectOk(await fetch(`${url}/mcp`, {
+      method: 'POST', headers: memberHeaders(SESSIONS[plan.handedTo]!.machine, plan.project),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'myco_plans', arguments: {
+        op: 'receive', id: planKey, session_id: sessionIds[plan.handedTo], project: idOf(plan.project),
+      } } }),
+    }), `receive ${plan.title}`) as { result?: { structuredContent?: { result?: { handed_over_by?: string } } } };
+    if (body.result?.structuredContent?.result?.handed_over_by !== sessionIds[plan.session]) throw new Error(`receive ${plan.title}: ${JSON.stringify(body).slice(0, 300)}`);
   }
 
   // An access key that expires in three days, minted the way an admin mints one.
