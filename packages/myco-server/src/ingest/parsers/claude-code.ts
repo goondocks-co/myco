@@ -37,7 +37,7 @@ import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data'
 import type { WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
 import {
   recordedPromptLabel, callForResult, recordId, recordSource, optionalRecordSource, claudeRecordIdFor, parserContinuation, blocksOf, isBlock, lineTime, plansInText, pastedPlansInPrompt, promptIdFor, str, textOf, TOOL_OUTPUT_PREVIEW_CHARS,
-  type ReplyPart, type DerivedEvent, type ParsedLine, type ParserInput, type TranscriptParser, injectedPrompt,
+  type ReplyPart, type DerivedEvent, type ParsedLine, type ParserInput, type TranscriptParser, type ParserState, injectedPrompt, injectedWith,
 } from './index.js';
 
 /** The longest tool name the catalogue admits. */
@@ -218,6 +218,7 @@ export const claudeCodeParser: TranscriptParser = {
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const { lines, sessionId, now, openPromptId } = input;
     const events: DerivedEvent[] = [];
+    const held: ParserState = input.state ?? {};
     const continuation = parserContinuation(input);
     const pending = continuation.pending;
     let promptId: string | undefined = openPromptId;
@@ -238,7 +239,10 @@ export const claudeCodeParser: TranscriptParser = {
         promptId: row.id, text: row.text, origin: row.origin, promptKind: row.kind, claim: row.claim, ...(notice === null ? {} : { notice }),
         ...(row.key === undefined ? {} : { sourceKey: row.key }), sourceThread: row.thread, ...(row.record === undefined ? {} : { sourceRecord: row.record }),
       }, createdAt, offset, ...(row.claim === 'context' ? { opensTurn: false } : {}) });
-      if (row.claim !== 'context') promptId = row.id;
+      if (row.claim !== 'context') {
+        promptId = row.id;
+        events.push(...injectedWith(held, { createdAt, offset }));
+      }
       if (row.claim !== 'context' && isInstructionOrigin(row.origin)) events.push(...await pastedPlansInPrompt(row.text, this.planTags, input, this.agent, sourceRecord, { promptId: row.id, offset, createdAt }));
     };
 
@@ -334,9 +338,10 @@ export const claudeCodeParser: TranscriptParser = {
       }
 
       if (v2 && type === 'attachment' && isBlock(value.attachment) && HOOK_TEXT.has(str(value.attachment.type) ?? '')) {
-        const text = textOf(value.attachment.content), uuid = str(value.uuid);
-        if (uuid !== undefined && promptId !== undefined && mayHoldMessage(text)) {
-          events.push(injectedPrompt(await claudeRecordIdFor(sessionId, { thread: MAIN_THREAD, uuid }, input), text, { createdAt, offset }, { sourceThread: MAIN_THREAD, sourceRecord: uuid }));
+        const { content } = value.attachment, uuid = str(value.uuid);
+        const text = Array.isArray(content) ? content.filter((part) => typeof part === 'string').join('\n') : textOf(content);
+        if (uuid !== undefined && mayHoldMessage(text)) {
+          events.push(...injectedPrompt(held, promptId !== undefined, await claudeRecordIdFor(sessionId, { thread: MAIN_THREAD, uuid }, input), text, { createdAt, offset }, { sourceThread: MAIN_THREAD, sourceRecord: uuid }));
         }
         continue;
       }

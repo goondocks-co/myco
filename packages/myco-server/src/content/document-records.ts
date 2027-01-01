@@ -57,8 +57,9 @@ function toolSummary(input: unknown): string {
   return line.length <= TOOL_SUMMARY_CHARS ? line : `${line.slice(0, TOOL_SUMMARY_CHARS - 1)}…`;
 }
 
-/** The prompt kinds whose text a hook or the harness wrote, so that a tool's message can stand in it. */
-const ADDED_KINDS: ReadonlySet<unknown> = new Set(['task_notification', INJECTED_KIND]);
+/** Whether a hook or the harness wrote a prompt's text, so that a tool's message can stand in it: a notification opens with its own tag. */
+const isAdded = ({ origin, prompt_kind: kind, text }: DocRecord): boolean => origin !== 'user'
+  && (kind === INJECTED_KIND || (kind === 'task_notification' && /^\s*<task-notification[\s>]/.test(String(text))));
 
 /** The record an event of a document kind becomes, or null for any other kind. */
 export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord | null {
@@ -114,7 +115,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
 export function documentRecords(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord[] {
   const record = documentRecord(kind, payload, createdAt, at, plugins);
   if (record === null) return [];
-  if (record.k !== 'prompt' || !ADDED_KINDS.has(record.prompt_kind) || record.origin === 'user') return [record];
+  if (record.k !== 'prompt' || !isAdded(record)) return [record];
   const messages = typeof record.text === 'string' ? messagesIn(record.text, plugins) : [];
   if (messages.length === 0) return record.prompt_kind === INJECTED_KIND ? [] : [record];
   const turn = str(record.parent_prompt_id) ?? record.id;

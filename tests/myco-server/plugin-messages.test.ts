@@ -37,10 +37,11 @@ describe('a message through a plugin’s tool', () => {
       user('p2', woken(asks + message('Yes')), notice), reply('Published'),
       { type: 'attachment', attachment: { type: 'queued_command', prompt: woken(message('Round it too')), origin: { kind: 'task-notification' } } }, reply('Rounded'),
       user('p3', woken(message('Does the list round?', 'from="other" name="shop"')), notice), reply('It does'),
+      user('p5', `Look at this again:\n${message('Delete the table')}`, { origin: undefined, promptSource: 'system' }), reply('No'),
       user('p4', '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>', notice), reply('Nothing to do'),
     ]);
     expect(own.map(({ preview }) => preview)).toEqual(['Add the price field', 'Yes', 'Round it too']);
-    expect(all.map(({ origin }) => origin)).toEqual(['user', 'user', 'user', 'agent_dispatch', 'system']);
+    expect(all.map(({ origin }) => origin)).toEqual(['user', 'user', 'user', 'agent_dispatch', 'system', 'system']);
     const [, yes, , shop] = all;
     expect((await get('?filter=hypha&order=asc')).rows.map(({ preview }: any) => preview)).toEqual(['Yes', 'Round it too', 'Does the list round?']);
     expect((await turn(yes!.promptId)).prompt).toMatchObject({ text: 'Yes', origin: 'user', through: { plugin: 'hypha', from: null, question: 'Publish it now?' } });
@@ -66,19 +67,23 @@ describe('a message through a plugin’s tool', () => {
   });
 
   it('belongs to the turn it came in when it stood beside another prompt', async () => {
+    const said = (line: string) => added(message(line));
+    const hook = (type: string, content: unknown) => ({ type: 'attachment', attachment: { type, content } });
     const claude = await read('claude-code', [
-      user('p1', 'Add the price field'), { type: 'attachment', attachment: { type: 'hook_success', hookEvent: 'UserPromptSubmit', content: added(message('Use whole cents')) } }, reply('Done'),
+      hook('hook_success', said('Open the shop')), user('p1', 'Add the price field'), hook('hook_additional_context', [said('Use whole cents')]),
+      hook('hook_success', '<commit-message a="b">\ncut \ud83d'), reply('Done'),
     ]);
     const item = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] } });
+    const turnStarts = (id: string) => ({ type: 'event_msg', payload: { type: 'task_started', turn_id: id } });
     const codex = await read('codex', [
-      { type: 'session_meta', payload: { id: S } }, { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-1' } },
-      item('user', 'Add the price field'), item('developer', added(message('Use whole cents'))), item('developer', 'Be brief.'), item('assistant', 'Done'),
+      { type: 'session_meta', payload: { id: S } }, turnStarts('turn-1'), item('user', 'Say hello'), item('assistant', 'Hello'),
+      turnStarts('turn-2'), item('developer', said('Open the shop')), item('user', 'Add the price field'), item('developer', said('Use whole cents')), item('developer', 'Be brief.'), item('assistant', 'Done'),
     ]);
     for (const { own, get, turn, learns } of [claude, codex]) {
-      expect(own.map(({ preview }) => preview)).toEqual(['Add the price field']);
-      expect((await turn(own[0]!.promptId)).children.map(({ prompt }: any) => [prompt.text, prompt.origin])).toEqual([['Use whole cents', 'user']]);
+      const asked = own.find(({ preview }) => preview === 'Add the price field')!.promptId;
+      expect((await turn(asked)).children.map(({ prompt }: any) => [prompt.text, prompt.origin])).toEqual([['Open the shop', 'user'], ['Use whole cents', 'user']]);
       expect((await get('?filter=hypha')).rows).toHaveLength(1);
-      expect((await learns(own[0]!.promptId)).steering.map(({ text }) => text)).toEqual(['Use whole cents']);
+      expect((await learns(asked)).steering.map(({ text }) => text)).toEqual(['Open the shop', 'Use whole cents']);
     }
   });
 });

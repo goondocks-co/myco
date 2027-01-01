@@ -101,7 +101,7 @@ Your tool marks each message with these tags, whose names begin with the plugin'
 - `desk-question` is optional. It holds what the message answers and has the same `id`. Without it, an answer such as "Yes" teaches nothing.
 - In a value, write `"`, `<`, `>` and `&` as `&quot;`, `&lt;`, `&gt;` and `&amp;`.
 
-Your tool can write its own words around the tags. Myco reads messages in what hooks add to Claude Code and Codex sessions.
+Your tool can write its own words around the tags. Myco reads messages in what hooks add to Claude Code and Codex sessions, but not yet in what a Stop hook adds in Codex. Any hook on a machine can write these tags, so a hook that prints text from elsewhere should not pass them on.
 
 ### `lineage.handedWork`
 

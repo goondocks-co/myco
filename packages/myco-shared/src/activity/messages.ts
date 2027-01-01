@@ -29,7 +29,7 @@ const NAME_CHARS = 80;
 const REPORTS = /^<(task-notification|subagent_notification)(?:\s[^>]*)?>(?:[\s\S]*<\/\1>|[\s\S]*)/gm;
 
 /** Whether a text may hold a message of some tool, whichever plugins there are. */
-export const mayHoldMessage = (text: string): boolean => /^<[a-z][a-z0-9-]*-message [^\n]*>$/m.test(text);
+export const mayHoldMessage = (text: string): boolean => /^<[a-z][a-z0-9-]*-message(?: [a-z]+="[^"<>]*")*>$/m.test(text);
 
 const unescaped = (value: string): string => value.replace(/&(?:quot|#39|lt|gt|amp);/g, (entity) => ENTITIES[entity]!);
 
