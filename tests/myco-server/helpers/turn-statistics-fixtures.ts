@@ -7,6 +7,7 @@ import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/e
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { handleSessions } from '@myco-server-worker/mcp/tools/sessions.js';
+import { ownProject } from '@myco-server-worker/read/related.js';
 import { SessionDocument } from '@myco-server-worker/content/session-pages.js';
 import { captureTranscriptIn } from './document-stores.js';
 import { envelope, readFixtureRecords, recordingLimiter, uuid } from './fixtures.js';
@@ -107,7 +108,7 @@ export async function turnStatisticsView(env: ServerEnv, projectId: string, now:
     const { results } = await env.db.prepare(`SELECT t.* FROM ${table} t JOIN session_documents d USING (project_id, session_id, generation) WHERE t.project_id = ?`).bind(projectId).all<Record<string, unknown>>();
     view[table] = Object.fromEntries(results.map(({ project_id: _p, generation: _g, ...row }) => [[row.session_id, ...key.map(column => row[column])].join('|'), row]));
   }
-  const scope = { projectId }, reader = { db: env.db, key: scope, now, grant: false, content: env, family: async () => 'not_found' as const };
+  const scope = { projectId }, reader = { db: env.db, key: scope, readable: ownProject(scope), now, grant: false, content: env, family: async () => 'not_found' as const };
   view.turn_detail = {}; view.turn_list = {}; view.myco_sessions = {}; view.tool_inputs = {};
   for (const session of FIXTURE_SESSIONS) {
     const doc = await SessionDocument.open(env, projectId, session);

@@ -108,8 +108,8 @@ export const handleProjectSessions = projectRead(dashboardPolicies.processed, (q
   if (page instanceof Response) return page;
   const filters = sessionFilters(query, [projectId]);
   return filters instanceof Response ? filters : { ...page, ...filters };
-}, ({ db, key, now, memberId }) => async options => {
-  const listed = await listSessionSummaries(db, key, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
+}, ({ db, key, readable, now, memberId }) => async options => {
+  const listed = await listSessionSummaries(db, key, { ...options, readable, quietBefore: await sessionQuietBefore({ db }, now) }, now);
   return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId)) };
 });
 
@@ -129,8 +129,8 @@ function sessionCollection<Input, Result>(
   });
 }
 
-export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside, sessionWaits, sessionDeletion }) => async sessionId => {
-  const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
+export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, readable, memberId, now, setAside, sessionWaits, sessionDeletion }) => async sessionId => {
+  const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now), readable);
   if (read === null) return notFound();
   const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId));
   const counters = await documentCounters(db, scope, sessionId);
@@ -269,7 +269,7 @@ export const handleProjectActivity = projectRead(dashboardPolicies.processed, ({
   if (rawLimit !== null && !/^[0-9]+$/.test(rawLimit)) return badRequest('limit must be a positive integer');
   const cursor = searchParams.get('cursor');
   return { ...(rawLimit === null ? {} : { limit: Number(rawLimit) }), ...(cursor === null ? {} : { cursor }) };
-}, ({ db, key, now }) => options => Promise.all([activityFeed(db, key, options), projectStatistics(db, key.projectId, now)]),
+}, ({ db, key, readable, now }) => options => Promise.all([activityFeed(db, key, { ...options, readable }), projectStatistics(db, key.projectId, now)]),
   ([feed, stats]) => feed === null ? badRequest(ACTIVITY_CURSOR_REFUSAL) : ok({ ...feed, stats }));
 
 /**

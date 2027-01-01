@@ -6,19 +6,22 @@
 /** How a session stands to the one its own start names: started by it, or continuing its conversation. */
 export type FamilyRelation = 'started_by' | 'continues';
 
-/** The one answer for a related session that is not a live session of this Project. It carries nothing else. */
+/** The one answer for a related session its viewer is not told by name, whatever the reason. It carries nothing else. */
 export interface OutsideSession { outside: true }
-/** A related session as the projection answers it: a live session of the Project, or the marker. */
-export type RelatedSession = { outside: false; sessionId: string } | OutsideSession;
+/** A related session as the projection answers it: a live session its viewer may read, with the Project it is in, or the marker. */
+export type RelatedSession = { outside: false; projectId: string; sessionId: string } | OutsideSession;
 
 /** The marker's name on its own, as a heading or a list entry names it. */
-export const OUTSIDE_SESSION_NAME = 'A session not in this Project';
+export const OUTSIDE_SESSION_NAME = 'A session you can’t see';
 /** The marker inside a sentence. */
-export const OUTSIDE_SESSION_WORDS = 'a session not in this Project';
+export const OUTSIDE_SESSION_WORDS = 'a session you can’t see';
 
 /** A live session of the family, with the facts a page or tool names it by. */
 export interface FamilySession {
   sessionId: string;
+  projectId: string;
+  /** The name of its Project where that is another than the one of the session read; null in the same one. */
+  projectName: string | null;
   label: string;
   /** Its own title; null when untitled, whatever its label falls back to. */
   title: string | null;
@@ -33,7 +36,7 @@ export interface FamilyStep { relation: FamilyRelation; session: FamilySession }
 
 /**
  * Why the chain above the anchor ends where it does: `root`, the top session's start named no lead; `outside`, its
- * lead is not a live session of this Project and the marker stands above it; `loop`, its lead is already on the
+ * lead is not told to this viewer and the marker stands above it; `loop`, its lead is already on the
  * chain, which is shown once; `depth`, the chain reached its bound with a lead still above.
  */
 export type FamilyChainEnd = 'root' | 'outside' | 'loop' | 'depth';
@@ -51,7 +54,7 @@ export interface SessionFamily {
   startedBy: RelatedSession | null;
   continues: RelatedSession | null;
   /**
-   * The session it continues, when that is a live session of this Project and the chain went the other way (it was
+   * The session it continues, when that is told and the chain went the other way (it was
    * also started by a session); null otherwise. When the chain followed "continues", that session is the chain's first.
    */
   continued: FamilySession | null;

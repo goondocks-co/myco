@@ -89,7 +89,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     expect(typeof input === 'string' && input.length > 300_000 && JSON.parse(input).command === 'npm test', name).toBe(true);
     expect(await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, { ...shell.locator, generation: shell.locator.generation + 1 }), name).toBe('stale');
 
-    expect((await sessionFamily(unmasked(db), scope, 'session', { quietBefore: null }) as SessionFamily).children, name).toEqual([]);
+    expect((await sessionFamily(unmasked(db), scope, { kind: 'named', projectIds: [scope.projectId] }, 'session', { quietBefore: null }) as SessionFamily).children, name).toEqual([]);
     const unplaced = await documentUnplacedRecords(env, scope, 'session', undefined);
     if (unplaced === null || unplaced === 'stale') throw new Error('unplaced records missing');
     expect(unplaced.rows.map((row) => [row.kind, row.label, row.failed]), name).toEqual([['tool', 'shell', false]]);

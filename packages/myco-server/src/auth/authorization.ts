@@ -539,6 +539,11 @@ export function toolProject(scope: Authorized['scope']): ProjectKey {
   throw new Error('Expected an admission to one Project');
 }
 
+/** The Projects a tool's answer may name a related session from: every one its caller may see, and for a run the one it works in. */
+export function toolReadable(scope: Authorized['scope']): AdmittedProjects {
+  return scope.kind === 'one' ? callerProjects(scope) : Object.freeze({ kind: 'named', projectIds: Object.freeze([toolProject(scope).projectId]) });
+}
+
 /** The one telemetry key a decision holds: the one that authenticated an export, or the one an administrator's path names. */
 export function admittedTelemetryKey(decision: Authorized): string {
   const key = admissions.get(decision)?.telemetryKey;

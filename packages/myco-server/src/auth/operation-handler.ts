@@ -61,7 +61,7 @@ import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
 import { readSessionWaits } from '../read/work-holds.js';
 import { readWorkNow } from '../read/work-now.js';
-import type { ProjectKey } from '../read/scope.js';
+import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import type { ProjectCursor } from '../db/runs/now.js';
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
@@ -69,7 +69,7 @@ import type { DecisionRefusal } from './member-write-store.js';
 import { objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, maintenanceAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, toolReadable, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, maintenanceAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -339,7 +339,7 @@ export function projectsTool(declaration: ToolRead & { source: { kind: 'set'; se
 function toolReader(db: RelationalStore, { scope, subject }: Authorized, transport: ToolCall) {
   const reader = subject.kind === 'member' ? `member:${subject.memberId}` : subject.kind === 'grant' ? `grant:${subject.grantId}` : `run:${subject.runId}`;
   return Object.freeze({
-    ...projectReads(db, toolProject(scope), reader, transport),
+    ...projectReads(db, toolProject(scope), toolReadable(scope), reader, transport),
     /** An access key is answered no conversation turn, session family or skill body. */
     grant: subject.kind === 'grant',
     /** The member whose own machines are shown by name; an access key has none. */
@@ -434,11 +434,11 @@ function unselected(searchParams: URLSearchParams): URLSearchParams {
 }
 
 /** The reads of one Project a page and a tool share, so both answer alike. */
-function projectReads(db: RelationalStore, key: ProjectKey, reader: string, { env, now }: Pick<SessionInput, 'env' | 'now'>) {
+function projectReads(db: RelationalStore, key: ProjectKey, readable: AdmittedProjects, reader: string, { env, now }: Pick<SessionInput, 'env' | 'now'>) {
   const mask = () => openCaptureMask({ ...env, db });
   return {
-    db, key, now, mask, content: { db, blobs: env.blobs },
-    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask }, key, sessionId, options),
+    db, key, now, mask, /** Where a related session may be told from: every Project the caller may read. */ readable, content: { db, blobs: env.blobs },
+    family: (sessionId: string, options: FamilyRequest) => sessionFamily({ db, mask }, key, readable, sessionId, options),
     search: (request: SearchRequest) => searchDeployment({ ...env, db }, key, request, reader, now),
   };
 }
@@ -448,7 +448,7 @@ function readBindings(db: RelationalStore, decision: Authorized, transport: Sess
   const { env, now } = transport;
   const { scope, memberId } = dashboardProject(decision);
   const key = projectKey(scope);
-  const reads = projectReads(db, key, `member:${memberId}`, transport);
+  const reads = projectReads(db, key, callerProjects(scope), `member:${memberId}`, transport);
   const { content } = reads;
   const admin = dashboardAdmin(decision);
   const repositories = projectRepositories({ ...env, db });

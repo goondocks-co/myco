@@ -1,5 +1,5 @@
 import { useSessionFamily } from '../../hooks/use-sessions';
-import { sessionPagePath } from './Family';
+import { familyKey, sessionPagePath } from './Family';
 import { SessionEventList, type SessionEventRow } from './SessionEventList';
 import { agentName } from './words';
 
@@ -15,12 +15,12 @@ const CHILD_KIND = { started_by: 'Started by this session', continues: 'Continue
 export function SessionActivity({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
   const read = useSessionFamily(projectId, sessionId);
   const sessions = read.children.map((child): SessionEventRow => ({
-    key: `session:${child.session.sessionId}`,
+    key: `session:${familyKey(child.session)}`,
     at: child.session.startedAt ?? child.session.lastActiveAt,
     kind: CHILD_KIND[child.relation],
     title: child.session.label,
-    detail: agentName(child.session.agent),
-    to: sessionPagePath(projectId, child.session.sessionId),
+    detail: [...(child.session.projectName === null ? [] : [child.session.projectName]), agentName(child.session.agent)].join(' · '),
+    to: sessionPagePath(child.session.projectId, child.session.sessionId),
   }));
   const threads = (read.family?.threads?.rows ?? []).map((thread): SessionEventRow => ({
     key: `thread:${thread.id}`, at: thread.at, kind: 'Sub-agent', title: thread.label ?? 'A sub-agent', detail: 'Inside this session',

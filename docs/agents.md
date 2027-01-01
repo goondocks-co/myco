@@ -174,7 +174,7 @@ BAGGAGE="gen_ai.conversation.id=<your session id>" codex
 
 Keep any other comma-separated baggage members. Replace an existing `gen_ai.conversation.id` member with your own id; percent-encode the id if it contains characters the [W3C Baggage format](https://www.w3.org/TR/baggage/) requires encoded.
 
-Myco reads this member once, when the new session starts, and records the parent on that session. The session page's **Family** tab then shows both sessions in one family, with the parent above its children. Missing, malformed or conflicting baggage records no parent, and a resumed session keeps the parent it started with. A parent that is not a session of that project, whether never captured, deleted or in another project, shows as "A session not in this Project", the same for every reader. Myco only reads baggage; the launcher sets it.
+Myco reads this member once, when the new session starts, and records the parent on that session. The session page's **Family** tab then shows both sessions in one family, with the parent above its children. Missing, malformed or conflicting baggage records no parent, and a resumed session keeps the parent it started with. The parent can be in another project: a reader who is in both sees its name and the project it is in. Otherwise it shows as "A session you can’t see", with no reason, whether it was never captured, was deleted or is in a project the reader is not in. Myco only reads baggage; the launcher sets it.
 
 Your id is on the `Session::` line Myco adds at session start. A Claude Code session can also pass its own `CLAUDE_CODE_SESSION_ID`, which is its Myco session id. Sub-agents that run inside one session need nothing: they are already part of it.
 
