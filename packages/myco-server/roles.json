@@ -187,6 +187,7 @@
         "db/schema-vNEXT-session-evidence.ts",
         "db/schema-vNEXT-evidence-exchange.ts",
         "db/schema-vNEXT-plugins.ts",
+        "db/schema-vNEXT-started-with-work.ts",
         "db/schema-vNEXT-tool-turn-index.ts",
         "db/schema-vNEXT-tool-turns.ts",
         "db/schema-vNEXT-removed-projects.ts",

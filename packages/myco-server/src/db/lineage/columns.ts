@@ -18,9 +18,9 @@ export const RELATION: Record<FamilyRelation, { column: string; index: string }>
 export const recordedSql = (alias: string, kind: FamilyRelation): string =>
   `(${alias}.${RELATION[kind].column} IS NOT NULL AND ${alias}.${RELATION[kind].column}<>${alias}.session_id)`;
 
-/** Whether `alias` was started with work another session gave. What a later start or a call took bears a later time. */
+/** Whether `alias` was started with work another session gave: the start that carried it is the session's first. */
 const startedWithWorkSql = (alias: string): string => `EXISTS(SELECT 1 FROM session_evidence w WHERE w.project_id=${alias}.project_id AND w.session_id=${alias}.session_id
-    AND w.kind='took_work' AND w.other_session='' AND w.at=${alias}.started_at)`;
+    AND w.kind='took_work' AND w.other_session='' AND w.start_at=${alias}.started_at)`;
 /** Whether another session opened `alias`, by starting it or by giving the work it was started with: its opening turn is then that one's words. */
 export const openedByAnotherSql = (alias: string): string => `(${startNamesStarterSql(alias)} OR ${startedWithWorkSql(alias)})`;
 

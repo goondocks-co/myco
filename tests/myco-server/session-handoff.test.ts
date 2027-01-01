@@ -181,7 +181,7 @@ describe('work handed over through another tool', () => {
   };
 
   it('opens the session started with it in the words of who gave it, and no other session or turn', async () => {
-    const { start, now, env, serverEnv, db } = await rig();
+    const { start, calls, now, env, serverEnv, db } = await rig();
     await ensureMember(db, 'member', now, 'member');
     const { token } = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
     await enterProjects(db, 'member', 'proj_1');
@@ -191,8 +191,13 @@ describe('work handed over through another tool', () => {
     await start(token, 'typed');
     // A person's own session goes on as theirs when it is later started again with work.
     await start(token, 'typed', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
+    // So does one that takes work by a call in the very moment it starts, and a call before the start takes nothing from it.
+    await start(token, 'asked');
+    await calls(token, 'asked', [[...took(HUB)]]);
+    await calls(token, 'early', [[...took(HUB)]]);
+    await start(token, 'early', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
     const read: Record<string, unknown> = {};
-    for (const [index, session] of ['hosted', 'typed'].entries()) {
+    for (const [index, session] of ['hosted', 'typed', 'asked', 'early'].entries()) {
       const text = ['Check the stock', 'Count the till too'].map((content, turn) => JSON.stringify({ type: 'user', uuid: `${session}-${turn}`, promptId: `p${turn}`, origin: { kind: 'human' },
         message: { role: 'user', content }, timestamp: new Date(now + turn * 1000).toISOString() })).join('\n') + '\n';
       await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session, transcript: `tx_${String(index).repeat(32)}`, text, now, baseOffset: 0, agent: 'claude-code' });
@@ -203,7 +208,7 @@ describe('work handed over through another tool', () => {
       read[session] = [(await get('')).personTurns, turns.map(({ origin }) => origin), learned];
     }
     const given = ['agent_dispatch', 'user'], own = ['user', 'user'];
-    expect(read).toEqual({ hosted: [1, given, given], typed: [2, own, own] });
+    expect(read).toEqual({ hosted: [1, given, given], typed: [2, own, own], asked: [2, own, own], early: [1, given, given] });
   });
 
   it('reads the whole of a long answer in a transcript', async () => {
