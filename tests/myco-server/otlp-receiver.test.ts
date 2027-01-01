@@ -22,7 +22,7 @@ import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.
 import { invocationsForSession } from '@myco-server-worker/core/telemetry-invocations.js';
 
 import { TELEMETRY_SPAN_LIMIT, TELEMETRY_DAY_MS, TELEMETRY_HOUR_MS, TELEMETRY_MATCH_WAIT_MS, TELEMETRY_REQUEUE_PAGE, TELEMETRY_RETENTION_MS } from '@myco-server-worker/core/telemetry-policy.js';
-import { type SessionFamily } from '@myco-server-worker/read/family.js';
+import { type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import { memberPost, uuid, publishFixture } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ownerCookie, seedMemberRoleAccount, MEMBER_PRINCIPAL, MEMBER_SUB } from './helpers/owner.js';

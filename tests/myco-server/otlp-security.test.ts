@@ -20,7 +20,7 @@ import { changeMembership, placeUnderOwnClaim } from '@myco-server-worker/db/ide
 import { drainTelemetryRequeue } from '@myco-server-worker/db/telemetry/requeue.js';
 import { unmasked } from './helpers/d1.js';
 import { changingAtStatement, sweepChange } from './helpers/store-faults.js';
-import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
+import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import { eachUnit } from './helpers/two-scale.js';
 
 it('bounds streaming bodies and coalesces new spans behind one deferred work wake', async () => {

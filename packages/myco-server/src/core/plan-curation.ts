@@ -15,7 +15,7 @@ import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { ProjectKey } from '../read/scope.js';
 import type { RunRow } from '../db/runs/lifecycle.js';
 import type { TaskInput } from './task-inputs.js';
-import { newestRelatedSessions, type RelatedNewest } from '../read/family.js';
+import { newestRelatedSessions, type RelatedNewest } from '../read/lineage.js';
 import {
   readCuratedPlans, readOutcomeReporter, readPlanCandidates, readPlanHeld, readReportedOutcomes, stalePlanExists, writePlanDecision, type PlanCandidateRow,
 } from '../db/plans/resolution.js';

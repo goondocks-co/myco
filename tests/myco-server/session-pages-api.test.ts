@@ -10,7 +10,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { reportSessionArtifact } from '@myco-server-worker/core/session-artifacts.js';
 import { asOwner, asOwnerPatch, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
-import { FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/family.js';
+import { FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { telemetryBatch, telemetrySpan } from './helpers/telemetry.js';
 import { tombstoneSession } from './helpers/session-deletion.js';

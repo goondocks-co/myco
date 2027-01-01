@@ -1,4 +1,5 @@
 import { binaryOrder } from '../../read/scope.js';
+import { startNamesStarterSql } from '../lineage/columns.js';
 
 export const turnOrderColumns = (alias: string) => [`${alias}.created_at`, `${alias}.ord`, `${alias}.prompt_id`] as const;
 
@@ -15,5 +16,5 @@ export const openingTurnSql = (alias: string, project: string, session: string, 
 /** A session whose own start recorded the session that started it has its opening turn from another agent; only that turn, and never from a report. */
 export const turnOriginSql = (prompt: string): string => `CASE WHEN
  ${prompt}.prompt_id=(SELECT opening.prompt_id ${openingTurnSql('opening', `${prompt}.project_id`, `${prompt}.session_id`, `${prompt}.generation`)})
- AND EXISTS(SELECT 1 FROM sessions launch WHERE launch.project_id=${prompt}.project_id AND launch.session_id=${prompt}.session_id AND launch.launch_parent_session_id IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM sessions launch WHERE launch.project_id=${prompt}.project_id AND launch.session_id=${prompt}.session_id AND ${startNamesStarterSql('launch')})
  THEN 'agent_dispatch' ELSE ${prompt}.origin END`;

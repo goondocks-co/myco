@@ -1,5 +1,8 @@
+/** What one session is to another, as every reader is told it: the related session where it may be named, or one marker that says nothing of it. */
 import type { OutsideSession, RelatedSession } from '@goondocks/myco-shared/session-family';
-import type { RelationColumns } from '../db/sessions/family-relations.js';
+
+/** A session's two relations as a row holds them: whether its start recorded one, and the related session's id where that resolved. */
+export interface RelationColumns { started_by_recorded: number; started_by_session: string | null; continues_recorded: number; continues_session: string | null }
 
 export const OUTSIDE_SESSION: OutsideSession = Object.freeze({ outside: true });
 

@@ -55,7 +55,7 @@ import { storeTelemetrySpans, type StoredTelemetry } from '../db/telemetry/inges
 import { runTools, type HeldRunCall, type RunPort, type RunPortName } from '../core/run-tools.js';
 import type { ContextTimings } from '../core/context-timing.js';
 import { writeSpore } from '../core/spore-admission.js';
-import { sessionFamily, type FamilyRequest } from '../read/family.js';
+import { sessionFamily, type FamilyRequest } from '../read/lineage.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';

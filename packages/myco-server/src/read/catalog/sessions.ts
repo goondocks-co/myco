@@ -1,5 +1,5 @@
 import { readSessionDetail } from '../../db/sessions/publication.js';
-import { launcherTitles } from '../../db/sessions/browse.js';
+import { launcherTitles } from '../../db/lineage/columns.js';
 import { OUTSIDE_SESSION_WORDS, type RelatedSession } from '@goondocks/myco-shared/session-family';
 import {
   documentCountRows, heldSessionRows, importerOwnedSessions, ownSessionCountRow, projectExists, projectListRows, sessionCountsRow, sessionDurationRow,
@@ -19,7 +19,7 @@ import type { ProjectKey as sessions_import_ReadScope } from "../scope.js";
 import { CAPTURE_RULE_BUNDLES as sessions_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
 import { sourceTimestampsRecorded as sessions_import_sourceTimestampsRecorded } from "@goondocks/myco-shared/capture-rules";
 import { UNTITLED_SESSION_LABEL } from '@goondocks/myco-shared/prompt-text';
-import { relationsOf } from '../related-session.js';
+import { relationsOf } from '../../core/lineage/relations.js';
 import { isInstructionOrigin } from '../extraction-origins.js';
 import { turnLead } from '../turn-lead.js';
 

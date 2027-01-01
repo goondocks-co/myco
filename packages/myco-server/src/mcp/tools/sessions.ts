@@ -22,7 +22,7 @@ import {
 } from '../../read/catalog/sessions.js';
 import { failure } from '../context.js';
 import type { ToolReader } from '../../auth/operation-handler.js';
-import { FAMILY_COLLECTION, FAMILY_REFUSALS, type RelatedSession } from '../../read/family.js';
+import { FAMILY_COLLECTION, FAMILY_REFUSALS, type RelatedSession } from '../../read/lineage.js';
 import type { ToolInput } from '../validate.js';
 
 const DEFAULT_LIMIT = 20;
