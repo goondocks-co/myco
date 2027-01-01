@@ -9,9 +9,9 @@ import { harnessName } from '@goondocks/myco-shared/execution-profile';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { signInHold } from '@goondocks/myco-shared/run-holds';
 import { runnerDisplay, type RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
-import { EXTRACTION_TASK, TITLING_TASK } from './task-catalogue.js';
-import { machineReady, rowReport, type Judged, type WorkerFleetRow } from './worker-contacts.js';
-import { evaluateExecution, reportFacts, type Evaluation, type LoginStep } from './worker-selection.js';
+import { EXTRACTION_TASK, TITLING_TASK } from '../task-catalogue.js';
+import { machineReady, rowReport, type Judged, type WorkerFleetRow } from '../worker-contacts.js';
+import { evaluateExecution, reportFacts, type Evaluation, type LoginStep } from '../worker-selection.js';
 
 /** One kind of work on one runner, as the evaluator answers it. */
 export type JudgedWork = Evaluation<true> & { task: string };

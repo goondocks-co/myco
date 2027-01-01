@@ -3,16 +3,16 @@ import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import type { SaveAgents, SaveRefusal } from '@goondocks/myco-shared/agents-list';
 import { effortRefusal, harnessName, isReasoningTier, modelRefusal, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { AGENTS_LIST_CONFLICT, entriesToSave, saveList, type EntryRecord, type StoredEntry } from '../db/agents/list-writes.js';
-import { readAgentLists } from '../db/agents/lists.js';
-import { readLogins, type LoginRecord } from '../db/agents/logins.js';
-import { readTest } from '../db/agents/tests.js';
-import { refused } from '../db/index.js';
-import type { ServerEnv } from './adapters.js';
-import { isSealed, isUnchosenEntry, loginFitsAgent, loginPays, machineLogin, type ListLogin, type TierChoices } from './agent-list.js';
+import { AGENTS_LIST_CONFLICT, entriesToSave, saveList, type EntryRecord, type StoredEntry } from '../../db/agents/list-writes.js';
+import { readAgentLists } from '../../db/agents/lists.js';
+import { readLogins, type LoginRecord } from '../../db/agents/logins.js';
+import { readTest } from '../../db/agents/tests.js';
+import { refused } from '../../db/index.js';
+import type { ServerEnv } from '../adapters.js';
+import { isSealed, isUnchosenEntry, loginFitsAgent, loginPays, machineLogin, type ListLogin, type TierChoices } from './list.js';
 import { knownKind, otherUses, sealedDescriptions } from './logins.js';
-import { readWorkerFleet } from './worker-contacts.js';
-import { cannotDo } from './worker-selection.js';
+import { readWorkerFleet } from '../worker-contacts.js';
+import { cannotDo } from '../worker-selection.js';
 
 /** How many entries one list holds. */
 export const MAX_ENTRIES = 32;

@@ -1,4 +1,4 @@
-import type { TriedEntry } from '../../core/agent-list.js';
+import type { TriedEntry } from '../../core/agents/list.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_CONTEXT_SQL, runTargetDeletedSql } from '../sessions/deletion-references.js';
 import type { RelationalStore } from '../../core/adapters.js';

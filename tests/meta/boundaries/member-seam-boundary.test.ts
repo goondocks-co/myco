@@ -512,7 +512,7 @@ describe('member seam boundary (transitive)', () => {
   it('follows @myco/*, the workspace packages and the entries the server lists, and refuses any other server path', () => {
     const from = path.join(SRC_ROOT, 'cli.ts');
     expect(resolveSpecifier(from, '@myco/cli.js')).toEqual({ kind: 'module', file: from });
-    expect(resolveSpecifier(from, '@goondocks/myco-shared')).toEqual({ kind: 'module', file: path.join(REPO_ROOT, 'packages', 'myco-shared', 'src', 'index.ts') });
+    expect(resolveSpecifier(from, '@goondocks/myco-shared/repository')).toEqual({ kind: 'module', file: path.join(REPO_ROOT, 'packages', 'myco-shared', 'src', 'repository.ts') });
     expect(resolveSpecifier(from, 'react')).toEqual({ kind: 'external', specifier: 'react' });
     expect(resolveSpecifier(from, '@goondocks/myco-server/contract')).toEqual({ kind: 'module', file: path.join(REPO_ROOT, 'packages', 'myco-server', 'src', 'operator', 'contract.ts') });
     expect(() => resolveSpecifier(from, '@goondocks/myco-server/db/index.js')).toThrow('not an entry');

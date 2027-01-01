@@ -78,7 +78,7 @@ import { MemberSpool, type DrainResult } from '../member/spool.js';
 import { drainEntryBacklog, handOver, type BacklogReport } from '../member/backlog.js';
 import { refusedTokenAdvice, rejoinHint } from '../member/delivery-notice.js';
 import { ServerClient, type FetchLike } from '../member/transport.js';
-import { openBrowser } from './open-browser.js';
+import { openBrowser } from '../utils/open-browser.js';
 import { CutoverBackup } from '../member/cutover-backup.js';
 import { linkMemberSkills, missingMemberSkills, prepareMemberSkillRemoval, skillsFolder, type SkillLinks } from '../symbionts/member-skill-links.js';
 import { readProvisionRecord, readProvisionRecordStrict, recordProvision, recordSettingsFolder, forgetSettingsFolder, reconcileProvisionAgents, forgetProvision, holdHookTrust, type ProvisionRecord } from '../symbionts/member-provision-record.js';

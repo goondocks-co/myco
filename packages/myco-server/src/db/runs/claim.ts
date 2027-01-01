@@ -2,7 +2,7 @@ import { IMPORTED_AGENT_SOURCE } from '../../constants.js';
 import { IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES, UNCLAIMED_RUN_STATUSES } from '../run-statuses.js';
 import { admitClaimedEntry, type LoginVersion } from '../agents/health.js';
 import { RUNNER_TAKES_WORK } from '../runners/registration.js';
-import { healthRunner, loginPays, signInSource } from '../../core/agent-list.js';
+import { healthRunner, loginPays, signInSource } from '../../core/agents/list.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { runFallbackText } from '@goondocks/myco-shared/runner-fleet';
 import { PLAN_ASSIGNMENT_CHANGED, planAssignmentTombstoned } from '../sessions/deletion-plan-assignments.js';

@@ -19,7 +19,7 @@ import { recordPricedAttemptWrite as recordAttemptStatement } from './attempt-ac
 import { estimateForClaim } from './budget-estimates.js';
 import { budgetActivation } from '../db/meta/budget-activation.js';
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
-import type { ListLogin } from './agent-list.js';
+import type { ListLogin } from './agents/list.js';
 import { capabilityOf } from './worker-selection.js';
 import { reserveRecheck } from '../db/agents/health.js';
 

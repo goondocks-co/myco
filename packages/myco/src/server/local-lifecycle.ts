@@ -5,7 +5,7 @@ import { withOperatorLock } from '../runtime/operator-lock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isProcessAlive } from '@goondocks/myco-shared';
+import { presenceOf } from '../utils/process-presence.js';
 import { homedir } from 'node:os';
 import { inspectNativeDeployment, type NativeSqlite } from '@goondocks/myco-server/native';
 import type { OwnerLinkState } from '@goondocks/myco-server/deployment';
@@ -285,7 +285,7 @@ export async function recoverLocalOwnerLink(home: string, plan: LocalPreparePlan
 /** The process serving from `root`. One born after the recorded lease can't be that lease's owner. */
 export function liveServeHolder(root: string) {
   const holder = readLockHolder(`${root}.serve.lock`);
-  if (holder === null || !Number.isSafeInteger(holder.pid) || holder.pid < 1 || !isProcessAlive(holder.pid)) return null;
+  if (holder === null || !Number.isSafeInteger(holder.pid) || holder.pid < 1 || presenceOf(holder.pid) === 'absent') return null;
   const birth = processStartedAt(holder.pid);
   return birth !== null && birth > holder.startedAt * 1_000 + PROCESS_START_PRECISION_MS ? null : holder;
 }

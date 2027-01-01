@@ -1,13 +1,13 @@
 /** Logins as an administrator reads them: named, by kind, with who pays and what uses them, and never their value. */
 import { AGENTS_PLACE } from '@goondocks/myco-shared/run-holds';
 import type { Login, LoginKind } from '@goondocks/myco-shared/agents-list';
-import type { LoginRecord } from '../db/agents/logins.js';
-import type { ServerEnv } from './adapters.js';
-import { isSealed, loginPays, type AgentLists, type ListLogin } from './agent-list.js';
-import { quickJobsKeySlot } from './completion/configured-provider.js';
-import { DECISION_KEY } from './decision/provider.js';
-import { embeddingKeySlots } from './embedding/configured-provider.js';
-import { deploymentSecretStore, type SecretDescription } from './secrets.js';
+import type { LoginRecord } from '../../db/agents/logins.js';
+import type { ServerEnv } from '../adapters.js';
+import { isSealed, loginPays, type AgentLists, type ListLogin } from './list.js';
+import { quickJobsKeySlot } from '../completion/configured-provider.js';
+import { DECISION_KEY } from '../decision/provider.js';
+import { embeddingKeySlots } from '../embedding/configured-provider.js';
+import { deploymentSecretStore, type SecretDescription } from '../secrets.js';
 
 /** What each stored key is used for beside agent work now, by the slot it is stored under, in a reader's words. */
 export async function otherUses(db: ServerEnv['db']): Promise<ReadonlyMap<string, string[]>> {

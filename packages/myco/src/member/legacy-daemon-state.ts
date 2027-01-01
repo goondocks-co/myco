@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { derivePort } from '@myco/paths/ports.js';
 import YAML from 'yaml';
-import { readJsonFile } from '@goondocks/myco-shared/json';
 import { resolveMycoHome } from '@myco/paths/home.js';
 import { resolveServiceDir } from '@myco/paths/service.js';
 
@@ -48,5 +47,8 @@ function isDaemonState(value: unknown): value is DaemonState {
 }
 
 export function readDaemonState(statePath: string): DaemonState | null {
-  return readJsonFile(statePath, isDaemonState);
+  try {
+    const state: unknown = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
+    return isDaemonState(state) ? state : null;
+  } catch { return null; }
 }

@@ -1,4 +1,4 @@
-import { spawn } from './child-process.js';
+import { spawn } from '@goondocks/myco-shared/child-process';
 
 export function openBrowser(url: string): Promise<boolean> {
   const command = process.platform === 'darwin'

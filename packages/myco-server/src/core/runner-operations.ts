@@ -15,7 +15,7 @@ import { queuedTries } from '../db/runs/queue.js';
 import { releaseRunsOfRunner } from '../db/runs/update-stop.js';
 import { runnerOwnSignInReady } from '@goondocks/myco-shared/runner-fleet';
 import type { TestReport } from '@goondocks/myco-shared/agents-list';
-import { askForRecheck, claimTest, reportAgentTest } from './agent-tests.js';
+import { askForRecheck, claimTest, reportAgentTest } from './agents/tests.js';
 import { claimNextRun } from './harness.js';
 import { recordModelCatalog } from './model-catalogs.js';
 import { parseRunnerUpdateReport, readRunnerUpdateReceipt, readRunnerUpdateRequest, runnerUpdateReportStatements } from './runner-updates.js';

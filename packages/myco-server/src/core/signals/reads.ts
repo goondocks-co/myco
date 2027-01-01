@@ -6,7 +6,7 @@ import { jobFailures, type JobFailureRow } from '../../db/maintenance/job-failur
 import type { MachineScope } from '../../read/scope.js';
 import { holdReader, type HoldReader } from '../../read/work-holds.js';
 import type { ServerEnv } from '../adapters.js';
-import { readAgentSignals, type AgentSignals } from '../agent-signals.js';
+import { readAgentSignals, type AgentSignals } from '../agents/signals.js';
 import { provisionedHarnessSignals, type HarnessSignals } from '../harness-health.js';
 import { once } from '../once.js';
 import { within } from '../recovery-inventory.js';

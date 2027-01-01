@@ -1,7 +1,7 @@
 /** Changes to the list of who does Myco's work: the whole list at once, its logins with it, and what is swept once undo has passed. */
 import { DRAFT_LOGIN_MS } from '@goondocks/myco-shared/agents-list';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
-import type { TierChoices } from '../../core/agent-list.js';
+import type { TierChoices } from '../../core/agents/list.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, read, refusalCode, rows, write, type Bound } from '../index.js';
 

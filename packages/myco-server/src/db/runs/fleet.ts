@@ -13,7 +13,7 @@ import { once } from '../../core/once.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
 import { dispatchLimits, heldBy, LIMIT_LEAVES, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
-import { applyAgentStandings, automaticWork, memberRunner } from '../../core/agent-standing.js';
+import { applyAgentStandings, automaticWork, memberRunner } from '../../core/agents/standing.js';
 import { titlesNeedAgent } from '../../core/completion/quick-jobs-route.js';
 import { settingTexts } from '../../core/settings.js';
 import { readJudged } from '../../core/fleet-execution.js';
