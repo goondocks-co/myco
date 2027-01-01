@@ -41,9 +41,9 @@ A captured field is one more fact on an event a machine sends, such as the sessi
    are not masked, and nothing fails.
 4. **The server keeps it**: a column in a [schema step](contributor-rules.md#schema-steps), read from the event in
    `ingest/projections.ts` and written in `db/capture/`.
-5. **Deleting a session clears it**: if it holds a person's words or names another session, add the column to
-   `DELETED_SESSION` in `db/capture/table-declarations.ts`. For a column that names a session, the table check fails
-   without a decision. For words, nothing fails.
+5. **Deleting a session clears it**: if it holds a person's words or names another session, add the column to both
+   `columns` lists of `sessions` in `db/capture/table-declarations.ts`. For a column that names a session, the table
+   check fails without a decision. For words, nothing fails.
 6. **People and agents read it**: through one [operation's contract](contributor-rules.md#adding-or-changing-an-operation),
    so the dashboard and the tools get it together.
 
