@@ -104,6 +104,7 @@
         "base64.ts",
         "bytes.ts",
         "constants.ts",
+        "content/activity.ts",
         "content/document.ts",
         "content/prompt-file-read.ts",
         "content/tool-rollup.ts",

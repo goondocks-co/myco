@@ -1,0 +1,26 @@
+/**
+ * What a tool says of itself, so that Myco can tell its calls from every other and count them. Data only: how a harness
+ * spells a call is Myco's to know (`calls.ts`), and so is what a call counts as (`recognise.ts`).
+ */
+export interface ToolDeclaration {
+  /** What is stored of the tool. It never changes, where its name may. */
+  readonly id: string;
+  /** What people read. */
+  readonly name: string;
+  /** The MCP servers that are this tool, by their exact names. */
+  readonly servers: readonly string[];
+  /** How the names of its server's tools begin. With it, such a name is the tool's also where a harness names no server. */
+  readonly toolPrefix?: string;
+  /** The argument that says which operation of one of its tools a call is. */
+  readonly operationField?: string;
+}
+
+/** One thing a declared tool was called for. */
+export interface ToolAction {
+  /** The declared tool, by id. */
+  tool: string;
+  /** Which of its tools was called, by the name its server gives it. */
+  action: string;
+  /** The operation the call named, for a tool that has several. */
+  operation: string | null;
+}

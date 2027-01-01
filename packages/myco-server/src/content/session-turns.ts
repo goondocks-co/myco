@@ -25,7 +25,8 @@ import { promptLocator } from '../db/documents/prompt-locator.js';
 import { locatorRepairPending, TurnLocatorBuilding } from '../db/documents/locators.js';
 import { TOOL_EVIDENCE_VERSION, type DocRecord } from './document.js';
 import { SESSION_OWNER } from '../db/document-tables.js';
-import { editedFiles, toolFiles, parseToolState, toolContribution, type ToolRollup, type ToolState } from './tool-rollup.js';
+import { actionAdded, actionKey, toolContribution } from './activity.js';
+import { editedFiles, toolFiles, parseToolState, type ToolRollup, type ToolState } from './tool-rollup.js';
 import { hookCollectionRows, hookRecordPages, HOOK_ROWS } from '../db/documents/turn-hooks.js';
 import { promptCatalogRow, sessionAgent } from '../db/documents/turn-catalog.js';
 import {
@@ -121,11 +122,12 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
     const row = toolCallRow(facts === undefined ? record : { ...record, tool_name: facts.name, myco_tool: facts.tool, myco_op: facts.op }, at);
     if (contribution.calls > 0) byTool.set(row.toolName, (byTool.get(row.toolName) ?? 0) + contribution.calls);
     if (contribution.failed > 0 && failures.length < SUMMARY_FAILURES) failures.push(row);
-    if (row.mycoTool !== null) {
-      const key = `${row.mycoTool}\u0000${row.mycoOp ?? ''}`;
-      const held = myco.get(key) ?? { tool: row.mycoTool, op: row.mycoOp, count: 0, failed: 0 };
+    const action = actionAdded(record, facts);
+    if (action !== null) {
+      const key = actionKey(action);
+      const held = myco.get(key) ?? { tool: action.action, op: action.operation, count: 0, failed: 0 };
       held.count += 1;
-      held.failed += contribution.failed;
+      held.failed += action.failed;
       myco.set(key, held);
     }
     for (const path of facts?.files ?? editedFiles(record, harness)) {

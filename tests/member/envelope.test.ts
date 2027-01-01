@@ -104,14 +104,11 @@ describe('member envelope — every kind through the worker', () => {
 });
 
 describe('member envelope — field rules', () => {
-  it('carries tool output up to TOOL_OUTPUT_CAPTURE_CHARS and names myco tools by op', () => {
+  it('carries tool output up to TOOL_OUTPUT_CAPTURE_CHARS and the files a tool names', () => {
     const out = toolUseEvent(ctx(), input({ tool_name: 'mcp__myco__myco_cortex', tool_input: { op: 'canopy_map', path: '/x' }, tool_output: 'y'.repeat(5000) }));
-    expect(out.envelope.payload).toMatchObject({ toolName: 'mcp__myco__myco_cortex', mycoTool: 'myco_cortex', mycoOp: 'canopy_map', success: true, filesAffected: ['/x'] });
+    expect(out.envelope.payload).toMatchObject({ toolName: 'mcp__myco__myco_cortex', success: true, filesAffected: ['/x'] });
     expect((out.envelope.payload.output as string).length).toBe(TOOL_OUTPUT_CAPTURE_CHARS);
     expect(TOOL_OUTPUT_CAPTURE_CHARS).toBe(4096);
-    const named = (tool_name: string) => toolUseEvent(ctx(), input({ tool_name, tool_input: { op: 'list' }, tool_output: '' })).envelope.payload.mycoTool;
-    for (const name of ['myco_plans', 'myco-myco_plans', 'myco__myco_plans', 'mcp__plugin_myco_myco__myco_plans']) expect(named(name)).toBe('myco_plans');
-    for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans']) expect(named(name)).toBeUndefined();
   });
 
   it('spills text over the inline ceiling to a staged blob and keeps it inline otherwise', async () => {

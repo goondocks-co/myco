@@ -1,4 +1,4 @@
-import { mycoToolFields } from './member-protocol.js';
+import { callArguments } from './activity/calls.js';
 import {
   SEARCH_MAX_LIMIT, SEARCH_QUERY_MAX_CHARS, SEARCH_TOOL_LIMIT, SEARCH_TYPES,
   type SearchResult,
@@ -108,15 +108,13 @@ function searchResult(answer: Record<string, unknown>, limit: number): CapturedS
   return result;
 }
 
-/** Projects successful tool evidence to the bounded wire result and the turn's activity record. */
-export function extractMycoActivity(toolName: string, rawInput: unknown, evidence: Evidence):
+/** Projects successful evidence of a call to Myco's `tool` to the bounded wire result and the turn's activity record. */
+export function extractMycoActivity(tool: string | undefined, rawInput: unknown, evidence: Evidence):
   { result: CapturedMycoToolResult; activity: MycoActivity } | undefined {
-  const { mycoTool: tool } = mycoToolFields(toolName, rawInput);
   if (tool !== 'myco_search' && tool !== 'myco_spores' && tool !== 'myco_plans' && tool !== 'myco_sessions') return;
 
-  const request = object(decoded(rawInput));
-  const input = toolName === 'call_mcp_tool' ? object(request?.Arguments) : request;
-  if (input === undefined || (tool !== 'myco_search' && input.op !== 'get')) return;
+  const input = callArguments(rawInput);
+  if (input === null || (tool !== 'myco_search' && input.op !== 'get')) return;
   const response = 'output' in evidence ? answer(evidence.output) : undefined;
   const captured = 'captured' in evidence && isCapturedMycoToolResult(evidence.captured) ? evidence.captured : undefined;
   if (response === undefined && captured === undefined) return;

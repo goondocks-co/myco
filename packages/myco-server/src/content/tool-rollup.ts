@@ -1,26 +1,10 @@
+import { actionAdded, actionKey, recordMycoFields, toolContribution } from './activity.js';
 import { TOOL_EVIDENCE_VERSION, type DocRecord } from './document.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { filesNamedByToolInput, mycoToolFields, MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
+import { filesNamedByToolInput, MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
 import { getAtPath } from '@goondocks/myco-shared/dot-path';
 
 const ERROR_EXCERPT_CHARS = 240;
-
-/** An absent result is an unknown outcome; only a tool's reported error counts as a failure. */
-export const reportedToolFailure = (record: DocRecord): boolean => record.reported_error === true || record.success === 0
-  && (record.result_reason == null || record.result_reason === 'reported');
-
-/** One record's contribution to call counts and technical details. Unmarked records retain their recorded semantics. */
-export function toolContribution(record: DocRecord | null) {
-  const script = record?.tool_role === 'script';
-  const nested = record?.nested === true;
-  // Myco activity and known edits remain visible for calls that a nested agent made.
-  const details = record?.k === 'tool' && !script;
-  const counted = details && (!nested || record.tool_role === 'script-child');
-  return {
-    details, calls: Number(counted), failed: Number(counted && reportedToolFailure(record)),
-    nested: Number(nested), scripts: Number(script),
-  };
-}
 
 export interface ToolRollup {
   tools: { name: string; count: number }[];
@@ -49,16 +33,6 @@ export interface ToolState {
 }
 
 export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, total: 0, failed: 0, mycoCalls: 0, last: null });
-
-export function recordMycoFields(record: DocRecord) {
-  let input: unknown = record.input;
-  if (typeof input === 'string') {
-    try { input = JSON.parse(input) as unknown; } catch { input = null; }
-  }
-  const fields = mycoToolFields(String(record.tool_name ?? ''), input);
-  return { tool: typeof record.myco_tool === 'string' ? record.myco_tool : fields.mycoTool ?? null,
-    op: typeof record.myco_op === 'string' ? record.myco_op : fields.mycoOp ?? null };
-}
 
 /** Named paths include patch headers; editing authority comes from the harness's capture declaration. */
 export function toolFiles(record: DocRecord, harness: string | null = null): string[] {
@@ -112,12 +86,13 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
   if (contribution.calls > 0) state.tools = counts(state.tools, call.name);
   for (const path of call.named) state.named = counts(state.named, path);
   for (const path of call.files) state.files = counts(state.files, path);
-  if (call.tool !== null) {
-    const name = call.tool + (call.op === null ? '' : `:${call.op}`);
+  const action = actionAdded(record, call);
+  if (action !== null) {
+    const name = actionKey(action);
     const map = new Map(state.myco.map(([key, count, errors]) => [key, [count, errors]] as const));
     const held = map.get(name) ?? [0, 0];
     const count = held[0]! + sign;
-    const failures = held[1]! + sign * contribution.failed;
+    const failures = held[1]! + sign * action.failed;
     if (count === 0 && failures === 0) map.delete(name); else map.set(name, [count, failures]);
     state.myco = [...map].map(([key, [calls, errors]]) => [key, calls!, errors!]);
     state.mycoCalls += sign;
