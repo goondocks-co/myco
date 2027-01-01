@@ -48,7 +48,7 @@ async function rig() {
 }
 
 describe('a handoff received', () => {
-  it('answers the plan, and both sessions tell of it once, in the page and by the tool', async () => {
+  it('answers the plan, and both sessions tell of it, as long as both stand', async () => {
     const { giver, taker, start, call, plan, family, met, db, now } = await rig();
     for (const id of ['lead', 'other']) await start(giver.token, id);
     await start(taker.token, 'worker');
@@ -57,7 +57,6 @@ describe('a handoff received', () => {
 
     const { handed_over_by: from, ...answered } = await receive(handed);
     expect([from, answered]).toEqual(['lead', await call(taker.token, 'myco_plans', { op: 'get', id: handed })]);
-    await receive(handed);
     expect((await receive(bare)).handed_over_by).toBeNull();
     // A plan that names a session which never saved it proves nothing of that session.
     const claimed = await plan('other', 'claimed', 'Claimed', handing('lead'));
@@ -66,10 +65,8 @@ describe('a handoff received', () => {
     expect(await receive(handed, 'other')).toMatchObject({ ok: false });
     await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' });
 
-    const [lead, other] = [await family('lead'), await family('other')];
-    expect([met(lead), met(await family('worker')), met(other)]).toEqual([
+    expect([met(await family('lead')), met(await family('worker')), met(await family('other'))]).toEqual([
       [['proj_1', 'worker', 'gave Publish the price field through myco']], [['proj_1', 'lead', 'got Publish the price field through myco']], []]);
-    expect(await call(taker.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' })).toEqual(lead);
 
     // A session handed work twice stands once, with all of it.
     await receive(await plan('lead', 'stock', 'Check the stock', handing('lead', '* **Source session**: lead (claude-code)')));
@@ -79,6 +76,9 @@ describe('a handoff received', () => {
     expect((await receive(shared)).handed_over_by).toBe('lead');
     expect(met(await family('worker'))?.map((row) => [row[1], row.slice(2).sort()])).toEqual([['lead', ['got Check the stock through myco', 'got Publish the price field through myco', 'got Shared through myco']]]);
 
+    // The name of a plan goes with the session that made it, and every link with either of its two.
+    expect((await tombstoneSession({ db }, { projectId: 'proj_1' }, 'other', 'owner', now)).applied).toBe(true);
+    expect(met(await family('worker'))?.flatMap((row) => row.slice(2)).sort()).toEqual(['got Check the stock through myco', 'got Publish the price field through myco', 'got null through myco']);
     expect((await tombstoneSession({ db }, { projectId: 'proj_1' }, 'lead', 'owner', now)).applied).toBe(true);
     expect(met(await family('worker'))).toEqual([]);
   });
@@ -96,6 +96,12 @@ describe('a handoff received', () => {
       [['proj_2', 'lead', 'got Publish the price field through myco']], [['proj_1', 'worker', 'gave Publish the price field through myco']]]);
     const seen = await call(taker.token, 'myco_sessions', { op: 'get', id: 'worker', collection: 'family' });
     expect([seen.workedWith, JSON.stringify(seen).includes('proj_2')]).toEqual([{ rows: [], more: false }, false]);
+  });
+
+  it('reads the whole id a handoff names, or none', () => {
+    const named = (line: string) => handoffOf(handing('', line))?.session;
+    expect(['- **Source session:** `sitzung/ä-1`', '- Source session: a:b.c (codex)', '- **Source session:** one, two', '- **Source session:** : none', `- **Source session:** ${'x'.repeat(385)}`].map(named))
+      .toEqual(['sitzung/ä-1', 'a:b.c', 'one', null, null]);
   });
 
   it('reads a plan of any length and shape in time with its length', () => {

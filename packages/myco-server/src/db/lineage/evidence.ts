@@ -30,7 +30,7 @@ const LIVE_ELSEWHERE = `(SELECT MIN(o.project_id) FROM sessions o INDEXED BY idx
     WHERE o.session_id=e.other_session AND ${notTombstonedSql('o')} AND o.project_id IN (SELECT project_id FROM v) GROUP BY o.session_id HAVING COUNT(*)=1)`;
 /** The Project of the session a row names, for this viewer. */
 const NAMED = `COALESCE((SELECT o.project_id FROM sessions o WHERE o.project_id=e.project_id AND o.session_id=e.other_session AND ${notTombstonedSql('o')}), ${LIVE_ELSEWHERE})`;
-const TITLE = `CASE e.source WHEN 'myco' THEN (SELECT NULLIF(TRIM(p.title),'') FROM plans p WHERE p.project_id=e.project_id AND p.plan_key=e.exchange) END AS title`;
+const TITLE = `CASE e.source WHEN 'myco' THEN (SELECT NULLIF(TRIM(p.title),'') FROM plans p WHERE p.project_id=e.project_id AND p.plan_key=e.exchange AND ${notTombstonedSql('p')}) END AS title`;
 
 const EXCHANGES = slottedRead<ExchangeRow>('lineage.exchanges',
   `WITH v(project_id) AS (${admittedProjectsSql(true)})
