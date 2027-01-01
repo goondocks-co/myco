@@ -6,7 +6,7 @@ import { terminalSafe } from '@goondocks/myco-shared/terminal-safe';
 export const PLUGIN_HELP = `Usage: myco plugin check <manifest>
 
 Check the manifest of a Myco plugin: whether Myco can use it, and if not, every fault and where it is.
-A plugin teaches Myco what another tool's calls mean. See https://myco.sh/plugins.
+A plugin extends Myco with another tool. See https://myco.sh/plugins.
 `;
 
 /** Says whether Myco can use a plugin's manifest, and what is wrong with it. It asks no Deployment. */

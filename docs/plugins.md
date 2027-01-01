@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin teaches Myco about another tool. Session pages then say what was done with it in words, not as raw calls: "Started a worker", "Sent a message". A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
+A plugin extends Myco with another tool. Session pages then show what was done with it in words, such as "Started a worker" or "Sent a message", and which sessions handed each other work. A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
 
 Myco comes with plugins for [Hypha](https://github.com/goondocks-co/hypha), [routr](https://github.com/sirkirby/routr) and itself.
 

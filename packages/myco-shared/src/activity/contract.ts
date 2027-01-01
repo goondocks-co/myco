@@ -1,5 +1,5 @@
 /**
- * What a plugin teaches Myco of a tool: which calls are the tool's, and what they are for. Data only: how
+ * What a plugin extends Myco with: which calls are its tool's, and what they are for. Data only: how
  * a harness spells a call is Myco's to know (`calls.ts`, `commands.ts`), and so is what a call counts as (`recognise.ts`).
  * For their authors it is written out in `docs/plugins.md`.
  */
