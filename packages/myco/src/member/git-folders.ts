@@ -156,7 +156,7 @@ function remoteAt(root: string): string | null | undefined {
 const ANY_CASE = /^(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com)\//i;
 
 /** One name for the addresses a known host has for one repository. What the paths of any other mean is not known here. */
-function sameName(name: string): string {
+export function sameName(name: string): string {
   const one = name.replace(/^ssh\.(?=github\.com\/)/i, '').replace(/^altssh\.(?=gitlab\.com\/|bitbucket\.org\/)/i, '')
     .replace(/^ssh\.dev\.azure\.com\/v3\//i, 'dev.azure.com/').replace(/^(dev\.azure\.com\/.*\/)_git\//i, '$1');
   return ANY_CASE.test(one) ? one.toLowerCase() : one;

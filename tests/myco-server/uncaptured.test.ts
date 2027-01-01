@@ -227,6 +227,48 @@ async function folderRig() {
   };
 }
 
+describe('a repository whose sessions wait with no folder left', () => {
+  const GONE = { rootKey: KEY_B, label: 'widget', remote: 'https://github.com/acme/widget', held: 'held', sessions: 3, reason: 'folder_gone' };
+  const waits = async (r: Awaited<ReturnType<typeof rig>>) => (await r.dashboard('GET', '/api/uncaptured?standing=needs_person', MEMBER_SUB)).body.items as Array<Record<string, unknown>>;
+  const holderOf = (r: Awaited<ReturnType<typeof rig>>) => (r.fixture.sqlite.query(`SELECT project_id AS id FROM project_remotes WHERE remote = 'github.com/acme/widget'`).get() as { id: string } | null)?.id;
+
+  it('waits for its person with the sessions there now, and refuses one with no remote', async () => {
+    const r = await rig();
+    for (const sessions of [3, 4]) await r.machine(r.member, '/members/uncaptured', { ...GONE, sessions });
+    expect(await waits(r)).toMatchObject([{ label: 'widget', reason: 'folder_gone', misses: 4 }]);
+    expect(await r.machine(r.member, '/members/uncaptured', { ...GONE, remote: undefined })).toMatchObject({ persisted: false, code: 'invalid_field' });
+  });
+
+  it.each(['a new Project', 'one that is named'])('gives its remote %s at once when connected, and tells the machine to join nothing', async (to) => {
+    const r = await rig();
+    await r.machine(r.member, '/members/uncaptured', GONE);
+    const connected = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB, to === 'a new Project' ? undefined : { projectId: 'proj_1' });
+    expect([connected.status, connected.body.projectId, await waits(r)]).toEqual([200, holderOf(r), []]);
+    if (to !== 'a new Project') expect(holderOf(r)).toBe('proj_1');
+    expect((await r.machine(r.member, '/members/projects/by-remote', { remote: 'github.com/acme/widget' })).project).toMatchObject({ projectId: holderOf(r) });
+    expect(r.fixture.sqlite.query(`SELECT COUNT(*) AS n FROM machine_settings WHERE leaf = 'capture.connect_roots'`).get()).toEqual({ n: 0 });
+  });
+
+  it('creates nothing for a member while only administrators create Projects, and keeps waiting', async () => {
+    const r = await rig();
+    r.fixture.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('capture.auto_create_projects', 'false', 1, 'mem_machine_1')`);
+    await r.machine(r.member, '/members/uncaptured', GONE);
+    const refused = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB);
+    expect([refused.status, refused.body.error, holderOf(r), (await waits(r)).length]).toEqual([400, 'auto_create_off', undefined, 1]);
+  });
+
+  it('is not asked about while a Project holds its remote, or a folder of it that is still there is asked about', async () => {
+    const r = await rig();
+    await r.holder();
+    await r.machine(r.member, '/members/uncaptured', { ...GONE, remote: 'https://github.com/Acme/Holder' });
+    expect(await waits(r)).toEqual([]);
+    await r.machine(r.member, '/members/uncaptured', GONE);
+    await r.machine(r.member, '/members/uncaptured', { rootKey: KEY_A, label: 'work', remote: 'https://github.com/acme/widget.git', reason: 'outside_folders' });
+    await r.machine(r.member, '/members/uncaptured', GONE);
+    expect(await waits(r)).toMatchObject([{ label: 'work', reason: 'outside_folders' }]);
+  });
+});
+
 describe('waiting repositories in one folder', () => {
   it('asks about forty as one, and one choice ends it for those there and any made later, until it is taken back', async () => {
     const r = await folderRig(), scratch = folder('claude'), around = [scratch, folder('work')];

@@ -153,5 +153,5 @@ someone chose.
 Nothing else may ask a person for something the server needs. A Project’s work page lists that Project’s own stuck runs, and
 sets apart the ones Myco tries again by itself; it says nothing about logins, runners or the budget, which are signals.
 
-Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`.
+Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`. One whose folders are gone while its sessions still wait on the machine is listed once, by its remote: connecting it gives the remote a Project, and the machine sends the sessions there.
 `core/waiting-folders.ts` decides which of them need a person: Needs you asks for those alone, and a machine's page for all.

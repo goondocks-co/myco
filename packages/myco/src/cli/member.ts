@@ -1575,7 +1575,7 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   if (held !== null) out(`folders:    ${captureFoldersWords(held.serverUrl, mycoHome)}`);
   const mine = (root: string): boolean => selection.all || (selection.root !== null && canonicalRootIdentity(root) === canonicalRootIdentity(selection.root));
   for (const held of pendingImportHolds(mycoHome).filter(held => mine(held.root))) out(held.message);
-  for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root) && !askedAsAnother(s, mycoHome))) {
+  for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root) && !s.replaced && !askedAsAnother(s, mycoHome))) {
     const why = state.outcome === 'outside_folders'
       ? `outside the folders this machine captures${state.detail ? ` — ${state.detail}` : ''}`
       : state.outcome === 'unreachable' ? state.hold === undefined ? `the Deployment could not be reached (${state.detail ?? 'no answer'}); tried again at the next hook` : `${holdWords(state.serverUrl, state.hold)}; tried again by itself`

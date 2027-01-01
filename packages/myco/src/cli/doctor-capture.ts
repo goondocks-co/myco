@@ -20,7 +20,6 @@ import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
 import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
-import { heldRemote } from '@myco/member/held-remote.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
 import { namedSessions, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
@@ -95,7 +94,7 @@ function keptWords(discardAfter: number | null, full: string | null, now: number
     .filter(line => line !== null).join(' ') || null;
 }
 
-interface JoiningRow { root: string; /** Its folder no longer exists: told, and nothing the reader has to act on. */ gone: boolean; detail: string; sessions: number; discardAfter: number | null; full: boolean; nextAt: number; /** Why it waits, around what is said of how long it is kept and when it is next tried. */ why: (kept: string | null, nextAt: number) => string }
+interface JoiningRow { root: string; /** Its repository is not in its folder now: told, and nothing the reader has to act on. */ gone: boolean; detail: string; sessions: number; discardAfter: number | null; full: boolean; nextAt: number; /** Why it waits, around what is said of how long it is kept and when it is next tried. */ why: (kept: string | null, nextAt: number) => string }
 
 const sessionsWait = (sessions: number): string => `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in`;
 const soonest = (rows: readonly JoiningRow[]): number | null => rows.reduce<number | null>((first, { discardAfter }) => discardAfter === null ? first : Math.min(first ?? Infinity, discardAfter), null);
@@ -104,19 +103,18 @@ const soonest = (rows: readonly JoiningRow[]): number | null => rows.reduce<numb
 export function joiningCapture(home: string, now: number, url?: string): { rows: JoiningRow[]; unreadable: Array<{ dir: string; reason: string }> } {
   const { held, unreadable } = observeHeldCapture(home, url);
   const states = held.length === 0 ? [] : listAutoJoinStates(home).filter(state => !askedAsAnother(state, home));
-  const rows = held.flatMap(({ root, serverUrl, rootKeys, sessions, discardAfter, full }): JoiningRow[] => {
+  const rows = held.flatMap(({ root, serverUrl, away, rootKeys, sessions, discardAfter, full }): JoiningRow[] => {
     const state = states.find(one => deploymentUrl(one.serverUrl) === serverUrl && rootKeys.includes(one.rootKey));
     const leaves = machineAutoJoinLeaves(serverUrl, home);
     // Nobody is told again of a repository they asked never to hear about.
     if (rootKeys.some(rootKey => !askedAbout({ root, rootKey }, leaves, home))) return [];
     const binding = readRegistryEntryResult(root, home);
-    const gone = pathIsAbsent(root);
+    const absent = pathIsAbsent(root), gone = absent || away !== null;
     const why = (kept: string | null, nextAt: number): string => {
-      const known = heldRemote(root, serverUrl, home);
-      const held = known !== null && serverHold.has(state?.hold);
-      if (gone && !held) return [known === null
+      const held = away !== null && serverHold.has(state?.hold);
+      if (gone && !held) return [away === null
         ? 'this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.'
-        : `this folder no longer exists. Myco sends what it holds while you are in the Project that has ${known}${rootKeys.some(key => (leaves.connectRoots[key] ?? '') !== '') ? ', if that is the one you chose for this folder' : ''}.`, kept].filter(Boolean).join(' ');
+        : `${absent ? 'this folder no longer exists' : 'another repository is in this folder now'}. Myco sends what it holds once a Project you are in has ${away}${rootKeys.some(key => (leaves.connectRoots[key] ?? '') !== '') ? ', if that is the one you chose for this folder' : ''}.`, kept].filter(Boolean).join(' ');
       const until = kept ?? 'Capture stays here until the server answers.';
       return binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
         : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`

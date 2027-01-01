@@ -446,7 +446,65 @@ describe('a clone outside the folders the machine captures', () => {
     await start(root, 'sess-b');
     if (folder === 'gone') fs.rmSync(root, { recursive: true });
     await pass();
-    expect([sessions(), held(), uncaptured()]).toEqual([[{ id: 'sess-b', project: 'proj_1' }], [1], []]);
+    expect([sessions(), held(), uncaptured()]).toEqual([[{ id: 'sess-b', project: 'proj_1' }], [1], [{ root_key: expect.any(String), label: 'secret', reason: 'folder_gone', misses: 1 }]]);
+    rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/secret','proj_1',1)");
+    await pass(later());
+    expect([sessions(), held(), uncaptured()]).toEqual([['sess-a', 'sess-b'].map((id) => ({ id, project: 'proj_1' })), [], []]);
+  });
+
+  it('asks its person once about a repository whose folders are gone and no Project holds, and sends every session once one does', async () => {
+    const roots = ['one', 'two', 'three'].map(clone), spy = recordingFetch(rig.fetch), at = Date.now();
+    for (const [n, root] of roots.entries()) await start(root, `sess-${n}`);
+    for (const root of roots) fs.rmSync(root, { recursive: true });
+    const look = (now: number) => joinPass(mycoHome, { fetch: spy.fetch, spawn, now: () => now })(now + 60_000, { force: false });
+    await look(at);
+    await look(at + 2 * 60 * 60_000);
+    expect(uncaptured()).toEqual([{ root_key: expect.any(String), label: 'widget', reason: 'folder_gone', misses: 3 }]);
+    expect(spy.requests.filter((request) => request.path === '/members/uncaptured')).toHaveLength(1);
+    holds();
+    await look(at + 4 * 60 * 60_000);
+    expect([sessions(), held(), uncaptured()]).toEqual([[0, 1, 2].map((n) => ({ id: `sess-${n}`, project: 'proj_1' })), [], []]);
+  });
+
+  it('asks nothing about a repository with no folder left that its person dismissed', async () => {
+    const root = clone();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    setting('capture.dismissed_roots', { [uncaptured()[0]!.root_key]: 'widget' });
+    rig.env.sqlite.run('DELETE FROM uncaptured_roots');
+    await pass(Date.now() + 25 * 60 * 60_000);
+    expect([held(), uncaptured()]).toEqual([[1], []]);
+  });
+
+  it('keeps the sessions, and asks again the next day, on a Deployment that takes no such report', async () => {
+    const root = clone(), at = Date.now();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    let asked = 0;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (!String(input).endsWith('/members/uncaptured')) return rig.fetch(input, init);
+      asked += 1;
+      return Response.json({ persisted: false, code: 'invalid_field', reason: 'reason must be outside_folders or no_remote' });
+    };
+    const counts: number[] = [];
+    for (const hours of [0, 2, 25]) {
+      await joinPass(mycoHome, { fetch, spawn, now: () => at + hours * 60 * 60_000 })(at + hours * 60 * 60_000 + 60_000, { force: false });
+      counts.push(asked);
+    }
+    expect([counts, held()]).toEqual([[1, 1, 2], [1]]);
+  });
+
+  it('withdraws what was asked about a folder once another repository is in it', async () => {
+    const root = clone();
+    await start(root, 'sess-a');
+    await pass();
+    expect(uncaptured()).toMatchObject([{ label: 'work', reason: 'outside_folders' }]);
+    fs.rmSync(root, { recursive: true });
+    repository(path.join(base, 'tasks', 'work'), 'work', 'https://github.com/acme/other.git');
+    await start(root, 'sess-b');
+    await pass(later());
+    expect(uncaptured()).toMatchObject([{ label: 'widget', reason: 'folder_gone', misses: 1 }, { label: 'work', reason: 'outside_folders' }]);
   });
 
   it('sends the sessions of one clone after another of the same repository in one folder, however its address is written', async () => {

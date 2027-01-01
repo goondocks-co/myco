@@ -5,7 +5,7 @@
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
-import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { clearLeft, clearPendingImport, dropJoinRequest, endAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
 import { heldForEarlier } from './pending.js';
@@ -93,7 +93,7 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
 
 /**
  * Part the folder at `root` from the repository that was there before, connected as `entry`. What a join that stopped left
- * held of it goes to its Project. The rest stays under the folder's key of that time, which nothing asks about any more,
+ * held of it goes to its Project. The rest stays under the folder's key of that time, and goes by the remote noted with it,
  * and what this same hook goes on to hold is of the one there now. The change is noted last: whoever comes in between, or
  * after a stop, still finds it to be made.
  */
@@ -104,7 +104,7 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
   for (const key of keys) {
     dropJoinRequest(key, mycoHome);
     clearPendingImport(key, mycoHome);
-    forgetAutoJoinState(key, mycoHome);
+    endAutoJoinState(key, mycoHome);
   }
   noteReplaced(root, now - 1, mycoHome);
 }

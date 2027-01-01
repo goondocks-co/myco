@@ -485,17 +485,20 @@ export function planTextRefusal(bytes: number) {
 export const HELD_CAPTURE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** The same window in whole days, as the words that name it say it. */
 export const HELD_CAPTURE_TTL_DAYS = Math.round(HELD_CAPTURE_TTL_MS / (24 * 60 * 60 * 1000));
+/** How many days a machine keeps capture that nobody could be asked about: its folder, or its member's login, is gone. */
+export const UNASKED_CAPTURE_TTL_DAYS = 90;
 
 /**
  * Why a repository a member's machine met is not captured (#1547): outside the folders the machine captures, without
  * a remote, or refused by the Deployment: refused outright, refused while the Deployment keeps project creation with
- * admins, or held by an archived project.
+ * admins, or held by an archived project. `folder_gone` is of a repository whose sessions wait on the machine with no
+ * folder left to join from: it is named by its remote alone, and is waiting until a Project holds that.
  */
-export const UNCAPTURED_REASONS = ['outside_folders', 'no_remote', 'refused', 'auto_create_off', 'archived'] as const;
+export const UNCAPTURED_REASONS = ['outside_folders', 'no_remote', 'refused', 'auto_create_off', 'archived', 'folder_gone'] as const;
 export type UncapturedReason = (typeof UNCAPTURED_REASONS)[number];
 export const isUncapturedReason = (value: unknown): value is UncapturedReason => (UNCAPTURED_REASONS as readonly unknown[]).includes(value);
 /** The reasons only the machine can know, and so reports itself; the Deployment records the others as it refuses. */
-export const MACHINE_UNCAPTURED_REASONS = ['outside_folders', 'no_remote'] as const;
+export const MACHINE_UNCAPTURED_REASONS = ['outside_folders', 'no_remote', 'folder_gone'] as const;
 
 /** Where a machine asks which project a repository joins: `{ rootKey, label, remote? }`. */
 export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';

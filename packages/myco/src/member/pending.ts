@@ -33,7 +33,7 @@ import { pointersOf, readSessionStateResult, replaceSessionState, sessionStatePa
 import { readSourceStateForMove, reconcileSessionState, type SourceSessionState } from './session-reconcile.js';
 import { isProjectId } from './constants.js';
 import { CaptureLossLedger, recordSessionLoss } from './capture-loss.js';
-import { HELD_CAPTURE_TTL_MS } from '@goondocks/myco-shared/member-protocol';
+import { HELD_CAPTURE_TTL_MS, UNASKED_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { LifecycleLock, withFileLockSync } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, reportSkippedPrivateFile } from './store.js';
 import { admitMemberServerUrl } from './server-url.js';
@@ -47,14 +47,14 @@ export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
 export const PENDING_TTL_MS = HELD_CAPTURE_TTL_MS;
 /** How long capture is kept that nothing can ask the Deployment about: its folder, or its member's login, is gone. */
-export const PENDING_UNASKED_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const PENDING_UNASKED_TTL_MS = UNASKED_CAPTURE_TTL_DAYS * 24 * 60 * 60 * 1000;
 /** The most records one repository's pending spool holds, unless its join waits for an answer; a hook past it spools nothing more. */
 export const PENDING_MAX_RECORDS = 2000;
 const META_FILE = 'pending.json';
 const ASSIGNMENT_FILE = 'assignment.json';
 const ASSIGNMENT_MARKER_FILE = 'legacy-assignment.json';
-/** How long after its Project was asked for the capture of a folder that is gone is asked about again. */
-const GONE_LOOK_MS = 6 * 60 * 60 * 1000;
+/** How long after its Project was asked for the capture of a repository that is not in its folder now is asked about again. */
+const AWAY_LOOK_MS = 60 * 60 * 1000;
 /** The least a member's running join clock is written down for. */
 const CLOCK_STEP_MS = 60 * 60 * 1000;
 const META_VERSION = 2;
@@ -70,7 +70,7 @@ export interface PendingMeta extends JoinClock {
   createdAt: number;
   /** The repository everything held came from. It names neither git folder nor remote where that may be more than one: whose Project it is, is then not known. */
   from?: HeldFrom;
-  /** When its Project was last asked for with its folder gone, and the token it was asked under. */
+  /** When its Project was last asked for with the repository not in its folder, and the token it was asked under. */
   looked?: { at: number; under?: string };
   generation?: string;
   /** The clocks of the sessions that name a member, by member; those on the record itself are for the sessions that name nobody. */
@@ -522,17 +522,28 @@ export interface HeldJoin {
   unasked: boolean;
   /** The repository is connected, and this was left behind. */
   connected: boolean;
-  /** Of a repository that was in the folder before the one there now: nothing can be asked about it. */
+  /** Of a repository that was in the folder before the one there now. */
   before: boolean;
-  /** Its folder is gone, and the remote noted with it still tells its Project. */
-  gone: boolean;
+  /** Its repository is not in its folder now, and the remote noted with it still tells its Project. */
+  away: boolean;
+  from?: HeldFrom;
+  /** The sessions held here that the login in use may send. */
+  sessions: string[];
 }
 
 /** The remote of the one repository held capture came from; null where there is none, or more than one. */
 export const noted = ({ from }: PendingMeta): string | null => from?.remote ?? null;
 
-/** Whether the folder held capture came from is gone, and its remote still tells its Project. */
-const isGone = (meta: PendingMeta): boolean => noted(meta) !== null && pathIsAbsent(meta.root);
+/** Whether the repository held capture came from is not in its folder now, which is gone or another's, and its remote still tells its Project. */
+const isAway = (meta: PendingMeta, mycoHome: string): boolean => noted(meta) !== null && (pathIsAbsent(meta.root) || ofAnother(meta, mycoHome));
+
+/** Run `fn` on what is held under one key while its repository is away, under the lock a hook appends under; null where it is not. */
+export function withAway<T>({ rootKey, serverUrl }: Pick<HeldJoin, 'rootKey' | 'serverUrl'>, mycoHome: string, fn: (dir: string, meta: PendingMeta) => T): T | null {
+  return withPendingLock(rootKey, mycoHome, () => {
+    const dir = pendingDir(rootKey, mycoHome, serverUrl), meta = readMeta(dir);
+    return meta !== null && isAway(meta, mycoHome) ? fn(dir, meta) : null;
+  });
+}
 
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
 export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin[] {
@@ -553,12 +564,13 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
           const before = ofAnother(meta, opts.mycoHome);
-          const gone = login !== null && !connected && !before && isGone(meta);
-          if (clock.answeringSince !== undefined && !connected && !gone) return;
+          const away = login !== null && !connected && isAway(meta, opts.mycoHome);
+          if (clock.answeringSince !== undefined && !connected && !away) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
-          if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
-          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: gone ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < GONE_LOOK_MS
-            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, gone, connected, before });
+          const spool = heldSpool(dir, meta.serverUrl, opts.mycoHome);
+          if (sessionsIn(spool).length === 0) return;
+          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: away ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < AWAY_LOOK_MS
+            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, away, connected, before, from: meta.from, sessions: [...heldSessions(meta, spool).keys()] });
         });
       } catch (error) { reportUnavailable('held capture', dir, error); }
     }
@@ -662,8 +674,8 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (path.dirname(dir) === pendingRoot(opts.mycoHome)) return false;
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
-  // What was answered while its folder was there ends nothing: with it gone, its remote is asked about first.
-  if (meta !== null) return !(meta.answeringSince !== undefined && isGone(meta)) && expireHeld(dir, meta, opts);
+  // What was answered while it was in its folder ends nothing: with it away, its remote is asked about first.
+  if (meta !== null) return !(meta.answeringSince !== undefined && isAway(meta, opts.mycoHome)) && expireHeld(dir, meta, opts);
   if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
   const entries = readDirectory(dir);
   if (entries === null) return false;
@@ -854,6 +866,8 @@ function pendingMetaWithCapture(dir: string, mycoHome: string): PendingMeta | nu
 /** One repository's capture held for a Deployment, under every key naming it. */
 export interface HeldCapture extends Pick<PendingSummary, 'root' | 'sessions' | 'discardAfter'> {
   serverUrl: string;
+  /** The remote of its repository, where that is not in its folder now. */
+  away: string | null;
   rootKeys: string[];
   /** The hold is at its cap: what agents do there now is kept nowhere. */
   full: boolean;
@@ -902,8 +916,9 @@ export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held
       if (meta === null || owner === undefined) continue;
       const sessions = heldSessions(meta, observed(dir, meta, mycoHome));
       if (sessions.size === 0) continue;
-      const key = `${owner}\0${canonicalRootIdentity(meta.root)}`, end = earliestEnd(sessions.values());
-      const same = held.get(key) ?? { root: meta.root, serverUrl: owner, rootKeys: [], full: false, sessions: 0, discardAfter: null, ids: new Set<string>() };
+      const away = isAway(meta, mycoHome) ? noted(meta) : null;
+      const key = `${owner}\0${canonicalRootIdentity(meta.root)}\0${away ?? ''}`, end = earliestEnd(sessions.values());
+      const same = held.get(key) ?? { root: meta.root, serverUrl: owner, away, rootKeys: [], full: false, sessions: 0, discardAfter: null, ids: new Set<string>() };
       for (const session of sessions.keys()) same.ids.add(session);
       held.set(key, { ...same, rootKeys: [...same.rootKeys, rootKey], sessions: same.ids.size,
         full: same.full || readHeldEnd(rootKey, mycoHome, owner)?.held === 'full',

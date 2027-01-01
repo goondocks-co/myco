@@ -9,7 +9,7 @@ import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { kindWords, times } from '../work/words';
 import { taskDoing, taskVerb } from '@goondocks/myco-shared/task-words';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
-import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
+import { HELD_CAPTURE_TTL_DAYS, UNASKED_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { hasRunOutput } from './timeline';
@@ -217,6 +217,9 @@ export function machineNames(rows: readonly Pick<CaptureRow, 'machineId' | 'mach
 /** The viewer's own machine a repository sits on, by the name they gave it. */
 export const repositoryMachine = (item: Pick<UncapturedRootItem, 'machineName'>): string => item.machineName?.trim() || 'your machine';
 
+/** Whether only sessions wait on the machine, with no folder of the repository left to capture. */
+export const folderGone = (item: Pick<UncapturedRootItem, 'reason'>): boolean => item.reason === 'folder_gone';
+
 /** What a waiting repository is called: its folder name, with the folder it lies in where another one shares the name. */
 export const waitingName = (item: Pick<UncapturedRootItem, 'label' | 'within'>): string => item.within === null ? item.label : `${item.label} in ${item.within}`;
 
@@ -226,6 +229,7 @@ const REASON_WORDS: Readonly<Record<UncapturedReason, (machine: string) => strin
   auto_create_off: () => 'No project holds it yet, and only an admin can start a new one.',
   archived: () => 'The project it belongs to is archived. An admin can restore it from Projects.',
   refused: () => 'Myco couldn’t add it to a project.',
+  folder_gone: (machine) => `The folders they ran in on ${machine} are no longer there, and no project of yours holds this repository.`,
 };
 
 const HELD_WORDS: Readonly<Record<HeldState, (machine: string) => string>> = {
@@ -241,13 +245,20 @@ export interface RepositoryWords {
   title: string;
   detail: string;
   held: string;
-  seen: string;
+  seen: string | null;
   /** A machine still keeping everything is a warning; one that has stopped keeping anything new is losing work. */
   tone: 'warn' | 'bad';
 }
 
 export function repositoryWords(item: UncapturedRootItem, now: number): RepositoryWords {
   const machine = repositoryMachine(item);
+  if (folderGone(item)) return {
+    title: `${count(item.misses, 'session')} of ${item.label} ${item.misses === 1 ? 'has' : 'have'} no project to go to`,
+    detail: REASON_WORDS[item.reason](machine),
+    held: `${capitalized(machine)} keeps them for ${UNASKED_CAPTURE_TTL_DAYS} days, and sends them once the repository is connected.`,
+    seen: null,
+    tone: 'warn',
+  };
   return {
     title: `${waitingName(item)} isn’t being captured yet`,
     detail: REASON_WORDS[item.reason](machine),
