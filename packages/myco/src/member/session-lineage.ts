@@ -47,11 +47,13 @@ export function startedMembers(serverUrl: string, mycoHome: string): string[] {
   return read.ok && Array.isArray(read.value) ? read.value : [];
 }
 
-/** Keep the members a Deployment's answer names. An answer that says nothing of them leaves the list as it is. */
+/** Keep the members a Deployment's answer names. An answer that says nothing of them leaves the list as it is, and one that can not be kept costs the rest of it nothing. */
 export function keepStartedMembers(serverUrl: string, named: unknown, mycoHome: string): void {
   if (!Array.isArray(named) || String(named) === String(startedMembers(serverUrl, mycoHome))) return;
-  ensureMemberDir(deploymentsDir(mycoHome), mycoHome);
-  writePrivateFileAtomic(startedMembersPath(serverUrl, mycoHome), `${JSON.stringify(named)}\n`);
+  try {
+    ensureMemberDir(deploymentsDir(mycoHome), mycoHome);
+    writePrivateFileAtomic(startedMembersPath(serverUrl, mycoHome), `${JSON.stringify(named)}\n`);
+  } catch (error) { process.stderr.write(`[myco] ${error}\n`); }
 }
 
 /** The work a tool started this session with, each as `<member>=<value>`: of the members the Deployment's plugins name. Nothing else of the baggage leaves the machine. */
