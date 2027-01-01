@@ -466,6 +466,26 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held(), uncaptured()]).toEqual([[0, 1, 2].map((n) => ({ id: `sess-${n}`, project: 'proj_1' })), [], []]);
   });
 
+  it('asks about each address the Deployment tells apart of a repository with no folder left, so that an answer to one sends its own', async () => {
+    const roots = ['gitlab.com', 'altssh.gitlab.com'].map((host, n) => repository(path.join(base, 'tasks', String(n)), 'work', `https://${host}/acme/widget.git`));
+    for (const [n, root] of roots.entries()) await start(root, `sess-${n}`);
+    for (const root of roots) fs.rmSync(root, { recursive: true });
+    await pass();
+    expect(uncaptured().map((row) => row.reason)).toEqual(['folder_gone', 'folder_gone']);
+  });
+
+  it('sends at once a session with no folder left that holds only its transcript', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const journals = (fs.readdirSync(mycoHome, { recursive: true }) as string[]).filter((file) => path.basename(file) === 'sess-a.jsonl');
+    expect(journals).toHaveLength(1);
+    fs.rmSync(path.join(mycoHome, journals[0]!));
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect(rig.env.sqlite.query(`SELECT project_id, kind FROM events WHERE session_id = 'sess-a'`).all()).toEqual([{ project_id: 'proj_1', kind: 'transcript.segment' }]);
+  });
+
   it('asks nothing more about a repository with no folder left once its person dismissed it, and sends nothing of it', async () => {
     const root = clone();
     await start(root, 'sess-a');

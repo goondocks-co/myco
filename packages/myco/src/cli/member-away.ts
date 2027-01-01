@@ -6,12 +6,11 @@
  * next look sends everything.
  */
 import path from 'node:path';
-import { REPORT_UNCAPTURED_PATH } from '@goondocks/myco-shared/member-protocol';
+import { projectRemoteName, REPORT_UNCAPTURED_PATH } from '@goondocks/myco-shared/member-protocol';
 import {
   askedAbout, autoJoinDir, autoJoinLeavesFor, forgetAutoJoinState, leftForConnection, nextAttemptAfter, placeRepository, readAutoJoinState, rootKeyFor, rootKeysFor, takeRepositoryLock, UNCAPTURED_REPORT_INTERVAL_MS, writeAutoJoinState,
 } from '../member/auto-join.js';
 import { drainEntryBacklog, handOver } from '../member/backlog.js';
-import { sameName } from '../member/git-folders.js';
 import { decidedOtherwise, deliverHeld, noteLooked } from '../member/held-remote.js';
 import { partFolder } from '../member/moved-repository.js';
 import type { AutoJoinLeaves } from '../member/machine-settings.js';
@@ -22,8 +21,8 @@ import { ensureMemberDir, readPrivateJson, reportSkippedPrivateFile, writePrivat
 import { sha256 } from '../utils/sha256.js';
 import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refreshJoinSettings, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
 
-/** What one person's "Needs you" names a repository by that is in no folder: its remote, for each of them apart. */
-const awayKey = (remote: string, memberId: string | undefined): string => sha256(JSON.stringify(['remote', sameName(remote), memberId])).slice(0, 32);
+/** What one person's "Needs you" names a repository by that is in no folder: its remote as the Deployment names it, for each of them apart. */
+const awayKey = (remote: string, memberId: string | undefined): string => sha256(JSON.stringify(['remote', projectRemoteName(remote), memberId])).slice(0, 32);
 
 /** Whether the person signed in dismissed the question about a repository that is in no folder. */
 export const dismissedAway = (remote: string, memberId: string | undefined, leaves: Pick<AutoJoinLeaves, 'dismissedRoots'>): boolean => Object.hasOwn(leaves.dismissedRoots, awayKey(remote, memberId));
@@ -88,7 +87,7 @@ async function deliver(held: HeldJoin, membership: DeploymentMembership, run: At
   // It is back in its folder: the join is the ordinary one again.
   if (moved === null) return { root, result: 'busy' };
   // What could not be moved is not rested, so a later pass takes it.
-  if (moved === 0) return { root, result: 'silent' };
+  if (moved.sessions === 0) return { root, result: 'silent' };
   // A report the Deployment still lists is withdrawn by the state kept with it.
   if (previous !== null && previous.reportedAt === undefined) forgetAutoJoinState(rootKey, mycoHome);
   const entry = routingEntry(route, mycoHome);
@@ -97,7 +96,7 @@ async function deliver(held: HeldJoin, membership: DeploymentMembership, run: At
     return false;
   });
   handOver(route, { mycoHome, now, spawn: run.spawn, untried: !sent });
-  return { root, result: 'delivered', projectId, moved };
+  return { root, result: 'delivered', projectId, moved: moved.records };
 }
 
 /** What a request ends with where the Deployment said nothing of what was asked. */

@@ -581,6 +581,13 @@ export function normalizeRemote(value: string): string | null {
   return tidy(host, path);
 }
 
+/** The name a Deployment holds a normalized remote by. Two remotes with one name are one repository to it. */
+export function projectRemoteName(remote: string): string {
+  const github = /^(?:ssh\.)?github\.com\//.exec(remote);
+  if (github === null) return remote;
+  // GitHub owner and repository names use ASCII. SQLite's lower() folds the same letters.
+  return `github.com/${remote.slice(github[0].length).replace(/[A-Z]/g, (letter) => letter.toLowerCase())}`;
+}
 
 /** Additive refusal codes on the device and dashboard sign-in protocols. */
 export const AUTH_SETUP_CODES = {
