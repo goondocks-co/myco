@@ -267,6 +267,15 @@ describe('a repository whose sessions wait with no folder left', () => {
     await r.machine(r.member, '/members/uncaptured', GONE);
     expect(await waits(r)).toMatchObject([{ label: 'work', reason: 'outside_folders' }]);
   });
+
+  it('is not asked about once a Project its person is not in holds its remote', async () => {
+    const r = await rig();
+    await r.machine(r.member, '/members/uncaptured', GONE);
+    expect(await waits(r)).toHaveLength(1);
+    await r.holder();
+    r.fixture.sqlite.run(`UPDATE project_remotes SET remote = 'github.com/acme/widget' WHERE remote = 'github.com/acme/holder'`);
+    expect(await waits(r)).toEqual([]);
+  });
 });
 
 describe('waiting repositories in one folder', () => {

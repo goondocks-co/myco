@@ -2,7 +2,7 @@
 import { UNCAPTURED_STATE_PATH } from '@goondocks/myco-shared/member-protocol';
 import type { AutoJoinState } from '../member/auto-join.js';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import type { DeploymentMembership } from '../member/registry.js';
+import { readDeploymentMembership, type DeploymentMembership } from '../member/registry.js';
 import type { ServerHold } from '../member/server-hold.js';
 import { projectHoldingRemote, type HeldProject } from './deployment-projects.js';
 import { openDeploymentRequests, ROUTE_MISSING, type DeploymentOutcome } from './deployment-reader.js';
@@ -26,8 +26,18 @@ export type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; 
   /** The Project holding each remote, asked for once in a pass. */
   holders?: Map<string, DeploymentOutcome<HeldProject | null>> };
 
-export const openJoinRequests = ({ serverUrl }: Pick<DeploymentMembership, 'serverUrl'>, run: AttemptRun): ReturnType<typeof openDeploymentRequests> =>
-  openDeploymentRequests('registry', { ...run, requestTimeoutMs: REQUEST_TIMEOUT_MS }, serverUrl);
+/** Requests to the Deployment as `membership`'s member: refused where someone else has signed in since it was read. */
+export async function openJoinRequests({ serverUrl, memberId }: Pick<DeploymentMembership, 'serverUrl' | 'memberId'>, run: AttemptRun): ReturnType<typeof openDeploymentRequests> {
+  const opened = await openDeploymentRequests('registry', { ...run, requestTimeoutMs: REQUEST_TIMEOUT_MS }, serverUrl);
+  return opened.ok && readDeploymentMembership(serverUrl, run.mycoHome)?.memberId !== memberId
+    ? { ok: false, error: { code: 'deferred', message: 'another member has signed in on this machine' } } : opened;
+}
+
+/** One repository's part of a pass: what fails there is told, and every other goes on. */
+export async function isolateRepository<T>(root: string, err: (line: string) => void, work: () => Promise<T>): Promise<T | undefined> {
+  try { return await work(); }
+  catch (error) { err(`auto-join ${root}: ${error instanceof Error ? error.message : String(error)}; work retained`); }
+}
 
 /** A helper pass reads one settings snapshot per Deployment, including connections made during backoff. */
 export async function refreshJoinSettings(membership: DeploymentMembership, run: AttemptRun): Promise<void> {

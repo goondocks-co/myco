@@ -9,12 +9,6 @@ import { MemberSpool } from './spool.js';
 const heldAt = <T>(root: string, serverUrl: string, mycoHome: string, fn: (rootKey: string, dir: string, meta: PendingMeta) => T): T[] =>
   withPendingForRoot(root, serverUrl, mycoHome, fn, false, heldKeysForRoot(root, serverUrl, mycoHome));
 
-/** The remote noted with everything held for the repository at `root` on one Deployment; null where any of it has none, or they differ. */
-export function heldRemote(root: string, serverUrl: string, mycoHome: string): string | null {
-  const remotes = new Set(heldAt(root, serverUrl, mycoHome, (_rootKey, _dir, meta) => noted(meta)));
-  return remotes.size === 1 ? [...remotes][0]! : null;
-}
-
 /** Whether something held for `root` came from another repository than the one there now, whose remote is `remote`, or does not say. */
 export function heldFromAnother(root: string, serverUrl: string, remote: string, mycoHome: string): boolean {
   const id = gitFolderId(root);
@@ -29,9 +23,9 @@ export function decidedOtherwise(from: HeldFrom | undefined, route: Pick<MemberR
     || route.projectId !== undefined && decided.projectId !== route.projectId);
 }
 
-/** Move what was held for a repository that is away into its Project's spool. The record count; null where nothing there is to be moved. */
+/** Move the sessions listed of a repository that is away into its Project's spool: another member's stay for them. The record count; null where nothing there is to be moved. */
 export const deliverHeld = (held: HeldJoin, route: MemberRoutingIdentity, opts: { mycoHome: string; now: number }): number | null =>
-  withAway(held, opts.mycoHome, (_dir, meta) => noted(meta) === held.from?.remote ? moveHeld(held.rootKey, new MemberSpool(route, { mycoHome: opts.mycoHome }), opts) : null);
+  withAway(held, opts.mycoHome, (_dir, meta) => noted(meta) === held.from?.remote ? moveHeld(held.rootKey, new MemberSpool(route, { mycoHome: opts.mycoHome }), { ...opts, only: new Set(held.sessions) }) : null);
 
 /** Note that the Project of what is held for a repository that is away was asked for, so that it rests before the next time. */
 export function noteLooked(held: HeldJoin, under: string | undefined, opts: { mycoHome: string; now: number }): void {

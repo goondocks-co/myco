@@ -47,14 +47,14 @@ import { assertDeploymentTokenPair } from '../member/token-pairing.js';
 import { importCompleted, importDeadlineReached, importTerminalReason, runImport } from '../member/import.js';
 import { forgetConnectRoot, machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
-import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
+import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence, withAway } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
-import { heldFromAnother, heldRemote } from '../member/held-remote.js';
+import { heldFromAnother } from '../member/held-remote.js';
 import { connectionRoot } from '../member/credential.js';
 import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
-import { FOLDERS_UNREAD, openJoinRequests, projectOf, refreshJoinSettings, REQUEST_TIMEOUT_MS, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
+import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refreshJoinSettings, REQUEST_TIMEOUT_MS, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
 import { deliverAway, reportAway } from './member-away.js';
 import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
 import { reconcileProjectMcp } from './member-repair.js';
@@ -412,11 +412,6 @@ function sweepCandidates(mycoHome: string): string[] {
 }
 
 /** A failed repository retains its work while independent repositories continue. */
-async function isolateRepository<T>(root: string, err: (line: string) => void, work: () => Promise<T>): Promise<T | undefined> {
-  try { return await work(); }
-  catch (error) { err(`auto-join ${root}: ${error instanceof Error ? error.message : String(error)}; work retained`); }
-}
-
 function clearOriginReport(rootKey: string, mycoHome: string, serverUrl: string): void {
   const state = readAutoJoinState(rootKey, mycoHome, serverUrl);
   if (state?.originReportPending) writeAutoJoinState({ ...state, originReportPending: undefined }, mycoHome);
@@ -453,7 +448,7 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
             return;
           }
           // It was never told of, and says when what is held is tried again.
-          if (!exists && state.reportedAt === undefined && heldRemote(state.root, state.serverUrl, mycoHome) !== null) return;
+          if (!exists && state.reportedAt === undefined && withAway(state, mycoHome, () => true) === true) return;
           if (exists && state.originReportPending) {
             const binding = readRegistryEntryResult(state.root, mycoHome);
             if (binding.status === 'present') await deliverAutoJoin(binding.entry, run);
@@ -613,6 +608,8 @@ async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null,
 /** Try what is held for a repository that is not in its folder now, unless it rests or waits for a Deployment that could not answer. */
 async function tryAway(join: WaitingJoin, held: HeldJoin, login: DeploymentMembership, run: AttemptRun, err: (line: string) => void): ReturnType<typeof tryWaiting> {
   const { mycoHome, now } = run;
+  // All of it is another member's, and waits for them.
+  if (held.sessions.length === 0) return 'unasked';
   const state = readAutoJoinState(join.rootKey, mycoHome, join.serverUrl);
   const waits = state?.outcome === 'unreachable' && now() >= state.attemptAt && now() < attemptDueAt(state, now());
   const result = held.unasked || waits ? null : await deliverAway(held, login, run);

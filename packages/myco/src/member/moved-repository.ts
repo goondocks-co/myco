@@ -162,6 +162,19 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
   return oneAtATime(mycoHome, () => follow(root, mycoHome, now));
 }
 
+/**
+ * Part the folder at `root` from the repository that is no longer in it: what a person chose for the folder was that
+ * one's, and another that is there, or comes there later, asks for itself. Busy where that cannot be noted now.
+ */
+export function partFolder(root: string, mycoHome: string, now: number): 'parted' | 'busy' {
+  if (gitFolderId(root) !== null) return followMovedRepository(root, mycoHome, now) === 'busy' ? 'busy' : 'parted';
+  const lease = acquireRegistryLock(mycoHome);
+  if (!lease.acquired) return 'busy';
+  try { oneAtATime(mycoHome, () => endBefore(root, null, mycoHome, now)); }
+  finally { lease.lock.release(); }
+  return 'parted';
+}
+
 /** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
 function leaveBehind(before: string, met: ReturnType<typeof foundAt>, mycoHome: string, now: number): void {
   const connected = readRegistryEntryResult(before, mycoHome), entry = connected.status === 'present' ? connected.entry : null;

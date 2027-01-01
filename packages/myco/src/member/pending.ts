@@ -534,8 +534,8 @@ export interface HeldJoin {
 /** The remote of the one repository held capture came from; null where there is none, or more than one. */
 export const noted = ({ from }: PendingMeta): string | null => from?.remote ?? null;
 
-/** Whether the repository held capture came from is not in its folder now, which is gone or another's, and its remote still tells its Project. */
-const isAway = (meta: PendingMeta, mycoHome: string): boolean => noted(meta) !== null && (pathIsAbsent(meta.root) || ofAnother(meta, mycoHome));
+/** Whether the repository held capture came from is not in its folder now, which is gone, empty or another's, and its remote still tells its Project. */
+const isAway = (meta: PendingMeta, mycoHome: string): boolean => noted(meta) !== null && (pathIsAbsent(path.join(meta.root, '.git')) || ofAnother(meta, mycoHome));
 
 /** Run `fn` on what is held under one key while its repository is away, under the lock a hook appends under; null where it is not. */
 export function withAway<T>({ rootKey, serverUrl }: Pick<HeldJoin, 'rootKey' | 'serverUrl'>, mycoHome: string, fn: (dir: string, meta: PendingMeta) => T): T | null {
@@ -1108,7 +1108,7 @@ export function flushPending(rootKey: string, into: MemberSpool, opts: { mycoHom
 }
 
 /** The move itself; the caller holds the repository's pending lock. */
-export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
+export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number; only?: ReadonlySet<string> }): number {
   const route = destinationOf(into);
   const dir = pendingDir(rootKey, opts.mycoHome, route.serverUrl);
   const meta = readMeta(dir);
@@ -1127,6 +1127,10 @@ export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: s
     if (outOfTime(opts)) {
       blocked = true;
       break;
+    }
+    if (opts.only?.has(sessionId) === false) {
+      blocked = true;
+      continue;
     }
     // The journal moves in its order.
     const run: OutboundEvent[] = [];

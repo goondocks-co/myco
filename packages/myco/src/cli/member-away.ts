@@ -8,23 +8,30 @@
 import path from 'node:path';
 import { REPORT_UNCAPTURED_PATH } from '@goondocks/myco-shared/member-protocol';
 import {
-  askedAbout, autoJoinDir, autoJoinLeavesFor, forgetAutoJoinState, leftForConnection, nextAttemptAfter, placeRepository, readAutoJoinState, takeRepositoryLock, UNCAPTURED_REPORT_INTERVAL_MS, writeAutoJoinState,
+  askedAbout, autoJoinDir, autoJoinLeavesFor, forgetAutoJoinState, leftForConnection, nextAttemptAfter, placeRepository, readAutoJoinState, rootKeyFor, rootKeysFor, takeRepositoryLock, UNCAPTURED_REPORT_INTERVAL_MS, writeAutoJoinState,
 } from '../member/auto-join.js';
 import { drainEntryBacklog, handOver } from '../member/backlog.js';
 import { sameName } from '../member/git-folders.js';
 import { decidedOtherwise, deliverHeld, noteLooked } from '../member/held-remote.js';
+import { partFolder } from '../member/moved-repository.js';
 import { listHeldJoins, recordJoinEvidence, type HeldJoin } from '../member/pending.js';
 import { readDeploymentMembership, type DeploymentMembership } from '../member/registry.js';
 import { retirement, routingEntry } from '../member/routing.js';
 import { ensureMemberDir, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from '../member/store.js';
 import { sha256 } from '../utils/sha256.js';
-import { FOLDERS_UNREAD, openJoinRequests, projectOf, refreshJoinSettings, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
+import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refreshJoinSettings, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
 
-/** What the person chose for the folder it was in, or for the repository where it was moved to. */
-function standingOf({ root, rootKey, serverUrl, from }: HeldJoin, mycoHome: string, projectId?: string) {
+/** What one person's "Needs you" names a repository by that is in no folder: its remote, for each of them apart. */
+const awayKey = (remote: string, memberId: string | undefined): string => sha256(JSON.stringify(['remote', sameName(remote), memberId])).slice(0, 32);
+
+/** What the person chose for the folder it was in, for the repository where it was moved to, or for its remote when they were asked about that. */
+function standingOf({ root, rootKey, serverUrl, from }: HeldJoin, memberId: string | undefined, mycoHome: string, projectId?: string) {
+  // Every key the folder was ever known by is found from its path.
+  rootKeyFor(root, mycoHome);
   const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
   const connectTo = leaves.connectRoots[rootKey] ?? null;
-  return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: askedAbout({ root, rootKey }, leaves, mycoHome) && !decidedOtherwise(from, { serverUrl, projectId }, mycoHome) };
+  const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && !Object.hasOwn(leaves.dismissedRoots, awayKey(from!.remote!, memberId));
+  return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: asked && !decidedOtherwise(from, { serverUrl, projectId }, mycoHome) };
 }
 
 /**
@@ -50,7 +57,7 @@ async function deliver(held: HeldJoin, membership: DeploymentMembership, run: At
     return { root, result: 'silent' };
   };
   await refreshJoinSettings(membership, run);
-  const { leaves, connectTo, left, asked } = standingOf(held, mycoHome);
+  const { leaves, connectTo, left, asked } = standingOf(held, membership.memberId, mycoHome);
   if (left === 'busy') return { root, result: 'busy' };
   if (left !== 'ready' || !asked) return rest();
   const holder: Awaited<ReturnType<typeof projectOf>> = leaves.foldersKnown ? await projectOf(remote, membership, run)
@@ -68,9 +75,11 @@ async function deliver(held: HeldJoin, membership: DeploymentMembership, run: At
   if (holder.value === null) return rest();
   const { projectId } = holder.value, route = { serverUrl, projectId };
   // What they chose for the folder stands over what its remote says, and so does what changed while this asked.
-  const after = standingOf(held, mycoHome, projectId), login = readDeploymentMembership(serverUrl, mycoHome);
+  const after = standingOf(held, membership.memberId, mycoHome, projectId), login = readDeploymentMembership(serverUrl, mycoHome);
   if (after.left === 'busy' || login?.memberId !== membership.memberId) return { root, result: 'busy' };
   if (after.left !== 'ready' || !after.asked || (after.connectTo ?? '') !== '' && after.connectTo !== projectId || retirement(route, mycoHome)) return rest();
+  // What they chose for the folder was this repository's. Once nothing of it is held here, nothing else would tell it from the next one there.
+  if ((held.before || after.connectTo !== null) && rootKeysFor(root, mycoHome).includes(rootKey) && partFolder(root, mycoHome, now()) === 'busy') return { root, result: 'busy' };
   const moved = deliverHeld(held, route, { mycoHome, now: now() });
   // It is back in its folder: the join is the ordinary one again.
   if (moved === null) return { root, result: 'busy' };
@@ -90,8 +99,8 @@ async function deliver(held: HeldJoin, membership: DeploymentMembership, run: At
 /** What a request ends with where the Deployment said nothing of what was asked. */
 const NO_ANSWER: ReadonlySet<string> = new Set(['timeout', 'unreachable', 'deferred', 'unauthorized', 'unavailable']);
 
-/** When a repository was last reported, with how many sessions, and whether the Deployment took it. */
-interface AwayReport { serverUrl: string; rootKey: string; at: number; sessions: number; listed: boolean }
+/** When a repository was last reported for a person, with how many sessions, and whether the Deployment lists it. */
+interface AwayReport { serverUrl: string; memberId?: string; rootKey: string; at: number; sessions: number; listed: boolean }
 
 const reportsFile = (mycoHome: string): string => path.join(autoJoinDir(mycoHome), 'away-reports.json');
 
@@ -102,57 +111,60 @@ function readReports(mycoHome: string): AwayReport[] {
   return [];
 }
 
-/** One repository whose sessions wait, wherever its folders were. */
-interface AwayRepository { serverUrl: string; rootKey: string; remote: string; sessions: Set<string> }
+/** One repository whose sessions wait, wherever its folders were, and who they wait for. */
+interface AwayRepository { membership: DeploymentMembership; rootKey: string; remote: string; sessions: Set<string> }
 
-/** The repositories whose capture waits for a Project, by server and remote: none of a folder its person decided about. */
-function awayRepositories(mycoHome: string, now: number): AwayRepository[] {
-  const found = new Map<string, AwayRepository>();
+const reportKey = (serverUrl: string, rootKey: string): string => `${serverUrl} ${rootKey}`;
+
+/**
+ * The repositories whose capture waits for a Project of the person signed in, by server and remote: none of a folder they
+ * decided about. `unread` where what they decided could not be read for one, which may be any of them.
+ */
+async function awayRepositories(mycoHome: string, now: number, err: (line: string) => void): Promise<{ waiting: Map<string, AwayRepository>; unread: boolean }> {
+  const waiting = new Map<string, AwayRepository>();
+  let unread = false;
   for (const held of listHeldJoins({ mycoHome, now })) {
-    if (!held.away || held.sessions.length === 0) continue;
-    const { connectTo, left, asked } = standingOf(held, mycoHome);
-    if (left !== 'ready' || !asked || (connectTo ?? '') !== '') continue;
-    const remote = held.from!.remote!, rootKey = sha256(`remote:${sameName(remote)}`).slice(0, 32), key = `${held.serverUrl} ${rootKey}`;
-    const same = found.get(key) ?? { serverUrl: held.serverUrl, rootKey, remote, sessions: new Set<string>() };
+    const membership = readDeploymentMembership(held.serverUrl, mycoHome);
+    if (!held.away || held.sessions.length === 0 || membership === null) continue;
+    const standing = await isolateRepository(held.root, err, async () => standingOf(held, membership.memberId, mycoHome));
+    if (standing === undefined || standing.left === 'busy') { unread = true; continue; }
+    if (standing.left !== 'ready' || !standing.asked || (standing.connectTo ?? '') !== '') continue;
+    const remote = held.from!.remote!, rootKey = awayKey(remote, membership.memberId), key = reportKey(held.serverUrl, rootKey);
+    const same = waiting.get(key) ?? { membership, rootKey, remote, sessions: new Set<string>() };
     for (const session of held.sessions) same.sessions.add(session);
-    found.set(key, same);
+    waiting.set(key, same);
   }
-  return [...found.values()];
+  return { waiting, unread };
 }
 
 /**
  * Keep "Needs you" right about the repositories whose sessions wait here with no Project to go to: each is reported once
- * a day, and when more sessions wait, and withdrawn once nothing waits for it. True where `deadline` left some undone.
+ * a day, and when more sessions wait, and withdrawn once nothing waits for it. What is reported for one person is left
+ * for them while another is signed in. True where `deadline` left some undone.
  */
 export async function reportAway(run: AttemptRun, err: (line: string) => void, deadline: number): Promise<boolean> {
   const { mycoHome, now } = run;
-  const before = readReports(mycoHome), waiting = awayRepositories(mycoHome, now());
-  const reports = new Map(before.map((report) => [`${report.serverUrl} ${report.rootKey}`, report]));
-  const over = before.filter((report) => !waiting.some((one) => one.rootKey === report.rootKey && one.serverUrl === report.serverUrl));
+  const before = readReports(mycoHome), { waiting, unread } = await awayRepositories(mycoHome, now(), err);
+  const reports = new Map(before.map((report) => [reportKey(report.serverUrl, report.rootKey), report]));
+  const over = unread ? [] : before.filter((report) => !waiting.has(reportKey(report.serverUrl, report.rootKey)));
   let more = false;
-  for (const { serverUrl, rootKey, listed } of over) {
+  for (const report of over) {
     if (now() >= deadline) { more = true; break; }
-    const opened = listed && readDeploymentMembership(serverUrl, mycoHome) !== null ? await openJoinRequests({ serverUrl }, run) : null;
-    const refusal = opened === null ? null : opened.ok ? (await withdrawReport(opened.value, rootKey, 'withdrawn'))?.message ?? null : opened.error.message;
-    if (refusal === null) reports.delete(`${serverUrl} ${rootKey}`); else err(`held sessions: ${refusal}`);
+    const membership = readDeploymentMembership(report.serverUrl, mycoHome);
+    if (membership === null || membership.memberId !== report.memberId) continue;
+    await isolateRepository('held sessions', err, async () => {
+      const opened = report.listed ? await openJoinRequests(membership, run) : null;
+      const refusal = opened === null ? null : opened.ok ? (await withdrawReport(opened.value, report.rootKey, 'withdrawn'))?.message ?? null : opened.error.message;
+      if (refusal === null) reports.delete(reportKey(report.serverUrl, report.rootKey)); else err(`held sessions: ${refusal}`);
+    });
   }
-  for (const { serverUrl, rootKey, remote, sessions } of waiting) {
-    const key = `${serverUrl} ${rootKey}`, last = reports.get(key);
-    if (last !== undefined && sessions.size <= last.sessions && now() - last.at < UNCAPTURED_REPORT_INTERVAL_MS) continue;
+  for (const [key, one] of waiting) {
+    const last = reports.get(key), sessions = one.sessions.size;
+    if (last !== undefined && sessions <= last.sessions && now() - last.at < UNCAPTURED_REPORT_INTERVAL_MS) continue;
     if (now() >= deadline) { more = true; break; }
-    const membership = readDeploymentMembership(serverUrl, mycoHome);
-    if (membership === null) continue;
-    const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
-    if (!leaves.foldersKnown || Object.hasOwn(leaves.dismissedRoots, rootKey)) continue;
-    const holder = await projectOf(remote, membership, run);
-    // Not known now, or a Project of theirs holds it: the next look sends it.
-    if (!holder.ok || holder.value !== null) continue;
-    const opened = await openJoinRequests(membership, run);
-    if (!opened.ok) continue;
-    const told = await opened.value.post(REPORT_UNCAPTURED_PATH, { rootKey, label: remote.split('/').at(-1)!, remote: `https://${remote}`, held: 'held', sessions: sessions.size, reason: 'folder_gone' });
-    // Nothing was said of it where no answer came.
-    if (!told.ok && (told.error.hold !== undefined || NO_ANSWER.has(told.error.code))) continue;
-    reports.set(key, { serverUrl, rootKey, at: now(), sessions: sessions.size, listed: told.ok });
+    const listed = await isolateRepository(one.remote, err, () => tell(one, run));
+    const { serverUrl, memberId } = one.membership;
+    if (listed !== undefined && listed !== null) reports.set(key, { serverUrl, memberId, rootKey: one.rootKey, at: now(), sessions, listed });
   }
   const after = [...reports.values()];
   if (JSON.stringify(after) !== JSON.stringify(before)) {
@@ -160,4 +172,18 @@ export async function reportAway(run: AttemptRun, err: (line: string) => void, d
     writePrivateFileAtomic(reportsFile(mycoHome), `${JSON.stringify({ reports: after })}\n`);
   }
   return more;
+}
+
+/** Report one repository that waits: whether the Deployment lists it, or null where it was not told, or said nothing of it. */
+async function tell({ membership, rootKey, remote, sessions }: AwayRepository, run: AttemptRun): Promise<boolean | null> {
+  if (!autoJoinLeavesFor(rootKey, membership.serverUrl, run.mycoHome).foldersKnown) return null;
+  const holder = await projectOf(remote, membership, run);
+  // Not known now, or a Project of theirs holds it: the next look sends it.
+  if (!holder.ok || holder.value !== null) return null;
+  const opened = await openJoinRequests(membership, run);
+  if (!opened.ok) return null;
+  // One they said never to ask about is not listed, and is no failure.
+  const told = await opened.value.post(REPORT_UNCAPTURED_PATH, { rootKey, label: remote.split('/').at(-1)!, remote: `https://${remote}`, held: 'held', sessions: sessions.size, reason: 'folder_gone' }, { acceptUnchanged: true });
+  if (!told.ok && (told.error.hold !== undefined || NO_ANSWER.has(told.error.code))) return null;
+  return told.ok && told.value.persisted === true;
 }
