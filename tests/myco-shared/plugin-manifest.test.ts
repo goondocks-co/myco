@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { DECLARATIONS } from '@goondocks/myco-shared/activity/declarations';
+import { PLUGINS } from '@goondocks/myco-shared/activity/plugins';
 import { STARTED_MEMBERS } from '@goondocks/myco-shared/activity/exchange';
-import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
-import { readToolFile } from '@goondocks/myco-shared/activity/tool-file';
+import { readManifest } from '@goondocks/myco-shared/activity/manifest';
 
 const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk'], commands: ['desk'], operationField: 'do', toolPrefix: 'desk_', toolCommand: { words: 'call', input: '--with', valued: ['--with'] } },
   show: { actions: { desk_open: 'Opened the desk', 'desk_note:add': 'Added a note', 'close all': 'Closed everything' } },
@@ -11,19 +11,19 @@ const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk
 const { lineage: _lineage, ...alone } = desk;
 const handing = (gave: unknown, took: unknown = desk.lineage.handedWork.took) => ({ ...desk, lineage: { handedWork: { gave: [gave], took } } });
 const problems = (file: unknown, text = JSON.stringify(file)): string[] => {
-  const read = readToolFile(text);
+  const read = readManifest(text);
   return 'problems' in read ? read.problems : [];
 };
 
-describe('a tool’s file', () => {
+describe('a plugin’s manifest', () => {
   it('says what a tool starts a session’s work with, and a machine sends exactly those members', () => {
-    const declared = DECLARATIONS.flatMap(({ lineage }) => lineage?.handedWork.took.flatMap((entry) => 'started' in entry ? [entry.started] : []) ?? []);
+    const declared = PLUGINS.flatMap(({ lineage }) => lineage?.handedWork.took.flatMap((entry) => 'started' in entry ? [entry.started] : []) ?? []);
     expect([...STARTED_MEMBERS].sort()).toEqual(declared.sort());
   });
 
-  it('is read when it is understood in full, and every file that comes with Myco is', () => {
-    expect(readToolFile(JSON.stringify(desk))).toEqual({ tool: desk });
-    for (const tool of DECLARATIONS) expect(readToolFile(JSON.stringify(tool))).toEqual({ tool });
+  it('is read when it is understood in full, and every one that comes with Myco is', () => {
+    expect(readManifest(JSON.stringify(desk))).toEqual({ plugin: desk });
+    for (const plugin of PLUGINS) expect(readManifest(JSON.stringify(plugin))).toEqual({ plugin });
   });
 
   // Where the fault is, as its author finds it in the file.
@@ -59,7 +59,7 @@ describe('a tool’s file', () => {
 });
 
 describe('what a call proves', () => {
-  const tool = (exchange: string): ToolDeclaration => ({ ...desk, recognise: { servers: ['desk'] }, show: { actions: { open: 'Opened', take: 'Took' } },
+  const tool = (exchange: string): PluginManifest => ({ ...desk, recognise: { servers: ['desk'] }, show: { actions: { open: 'Opened', take: 'Took' } },
     lineage: { handedWork: { gave: [{ action: 'open', exchange, title: 'asked.text' }], took: [{ action: 'take', exchange }] } } });
   const KEY = '7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10', said = (exchange: string, output: unknown, input: unknown = { key: KEY, text: `One\n${'two '.repeat(9)}` }) =>
     handedWorkOfCall('mcp__desk__open', input, output, [tool(exchange)]).map((one) => [one.kind, one.exchange, one.title]);

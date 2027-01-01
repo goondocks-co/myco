@@ -54,7 +54,6 @@ async function commandSurfaces(): Promise<Map<string, CommandSurface>> {
       if (!credential) throw new Error('Missing credential flag');
       const common = flagsIn(functionSource(source, 'run').split("if (subcommand === 'list')")[0]);
       common.add(credential[1]);
-      subcommands.set('check', new Set());
       subcommands.set('list', common);
       subcommands.set('call', new Set([...common, ...flagsIn(functionSource(source, 'parseCallArgs'))]));
     } else if (command === 'worker') {

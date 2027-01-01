@@ -72,17 +72,3 @@ it('preserves a refusal code and retryability from the server', async () => {
   expect(await invoke(['call', 'retryable'])).toMatchObject({ ok: false, tool: 'retryable', error: { code: 'run_body_unavailable', message: 'Body is pending; try again shortly.', retryable: true } });
   expect(process.exitCode).toBe(1);
 });
-
-it('says whether another tool’s file can be used, without asking a server', async () => {
-  const file = path.join(root, 'desk.json');
-  const said = async (content: unknown) => {
-    fs.writeFileSync(file, JSON.stringify(content)); written.length = 0; process.exitCode = 0;
-    await run(['check', file], path.join(root, '.myco'));
-    return { exit: process.exitCode, text: written.join('') };
-  };
-  const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk'] } };
-  expect(await said(desk)).toMatchObject({ exit: 0 });
-  const wrong = await said({ ...desk, recognise: { servers: ['hypha'] } });
-  expect([wrong.exit, wrong.text.includes('recognise.servers')]).toEqual([1, true]);
-  expect(calls).toHaveLength(0);
-});

@@ -44,9 +44,9 @@ export const NAV = [
         summary: 'Search, follow a source and record a finding.',
       },
       {
-        slug: 'tool-files',
-        title: 'Show another tool',
-        summary: 'Describe a tool so sessions tell what was done with it.',
+        slug: 'plugins',
+        title: 'Plugins',
+        summary: 'Teach Myco what another tool does, with one manifest.',
       },
     ],
   },

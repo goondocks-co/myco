@@ -1,10 +1,12 @@
-# Show another tool in Myco
+# Plugins
 
-Myco can show what a session did with other tools, in words and not as raw calls: "Started a worker", "Sent a message". A tool tells Myco how by one JSON file. The file is data only; nothing in it runs.
+A plugin teaches Myco about another tool. Session pages then say what was done with it in words, not as raw calls: "Started a worker", "Sent a message". A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
 
-Myco comes with files for [Hypha](https://github.com/goondocks-co/hypha), [routr](https://github.com/sirkirby/routr) and itself.
+Myco comes with plugins for [Hypha](https://github.com/goondocks-co/hypha), [routr](https://github.com/sirkirby/routr) and itself.
 
-## A small file
+This is not the plugin that [adds Myco to your agent](external-agents.md#use-the-plugin).
+
+## A small manifest
 
 ```json
 {
@@ -23,10 +25,10 @@ Myco comes with files for [Hypha](https://github.com/goondocks-co/hypha), [routr
 
 With it, a call of the tool `create_note` on the MCP server `desk` reads "Wrote a note", and the command `desk close` reads "Closed the desk". Each turn and the session show how often Desk was used, and the count opens the turns that used it.
 
-Check your file before you share it:
+Check your manifest before you share it:
 
 ```bash
-myco tool check desk.json
+myco plugin check desk.json
 ```
 
 It names every fault and where it is. A field Myco does not know is a fault too, so a misspelled name is not ignored.
@@ -38,7 +40,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | `format` | `1`. |
 | `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. Never change it. `key` and `failed` are taken. |
 | `name` | The name people read, at most 40 characters. |
-| `recognise` | Which calls are this tool's. It needs `servers`, `commands` or both. |
+| `recognise` | Which calls are the tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
 | `lineage.handedWork` | Which uses hand work from one session to another. |
 
@@ -80,27 +82,27 @@ When one session gives work to another through your tool, Myco can show each of 
 - Both `gave` and `took` are needed, with one to ten entries each. They name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
 - `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object.
 - `title` is optional and says where the work's name is. Its first line is shown.
-- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the tool's `id` and a dot.
+- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot.
 
 **The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing. The name behind `/` has letters, digits, `.`, `_` and `-`, at most 128.
 
 Myco links two sessions only when one gave and the other took the same value. A link is shown to people who may read both sessions.
 
-To show which session started another, a tool needs no file. See [Sessions that start other sessions](agents.md#sessions-that-start-other-sessions).
+To show which session started another, you need no plugin. See [Sessions that start other sessions](agents.md#sessions-that-start-other-sessions).
 
 ## What Myco does by itself
 
-- It knows how each agent spells a call, so the file has the plain names only.
+- It knows how each agent spells a call, so the manifest has the plain names only.
 - It reads a command line as a shell does: several commands, pipes, `$( … )` and `bash -c`. A name in quoted text, a comment or a document counts as nothing.
 - When a command line that did several things fails, the failure is not put on one of them.
 - It counts what is recorded from then on. Sessions recorded before show the tool once they are read again.
 
 ## Limits
 
-A file has at most 64 KB and 200 actions. A server, a program or a prefix that another tool has is refused.
+A manifest has at most 64 KB and 200 actions. A server, a program or a prefix that another plugin has is refused.
 
-## Add your tool
+## Add your plugin
 
-Open a pull request on [Myco's repository](https://github.com/goondocks-co/myco) that adds the file to `packages/myco-shared/src/activity/declarations/` and names it in `index.ts` there. A server can't take a file of its own yet.
+Open a pull request on [Myco's repository](https://github.com/goondocks-co/myco) that adds the manifest to `packages/myco-shared/src/activity/plugins/` and names it in `index.ts` there. A server can't take a plugin of its own yet.
 
-If your file has a `started` name, add it to `STARTED_MEMBERS` in `packages/myco-shared/src/activity/exchange.ts` too. A machine sends Myco only the names listed there.
+If your manifest has a `started` name, add it to `STARTED_MEMBERS` in `packages/myco-shared/src/activity/exchange.ts` too. A machine sends Myco only the names listed there.

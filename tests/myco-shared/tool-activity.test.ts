@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
 import { toolUses } from '@goondocks/myco-shared/activity/words';
 
@@ -20,7 +20,7 @@ describe('whose call a tool call is', () => {
   });
 
   it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
-    const declared: ToolDeclaration[] = [{ format: 1, id: 'desk', name: 'Desk',
+    const declared: PluginManifest[] = [{ format: 1, id: 'desk', name: 'Desk',
       recognise: { servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with', valued: ['--with', '--as'] } },
       show: { actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } } }];
     const of = (command: string) => recogniseCommand(command, declared);
@@ -36,7 +36,7 @@ describe('whose call a tool call is', () => {
   });
 
   it('tells declared tools apart by their server, and a call that names no server is nobody’s', () => {
-    const declared: ToolDeclaration[] = [{ format: 1, id: 'post', name: 'Post', recognise: { servers: ['post'] }, show: { actions: { 'sort-mail': 'Sorted mail' } } },
+    const declared: PluginManifest[] = [{ format: 1, id: 'post', name: 'Post', recognise: { servers: ['post'] }, show: { actions: { 'sort-mail': 'Sorted mail' } } },
       { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['front-desk', 'desk'], operationField: 'do' } }];
     const of = (name: string, input: unknown = {}) => recognise(name, input, declared);
     expect([of('mcp__post__message'), of('mcp__plugin_post_post__message'), of('front-desk-message', { do: 'send' }), of('message'), of('mcp__outpost__message')]).toEqual([

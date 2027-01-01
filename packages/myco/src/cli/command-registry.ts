@@ -109,9 +109,9 @@ export const COMMANDS: Record<string, CommandRegistration> = {
   },
   tool: {
     group: "Project intelligence (answered by the Deployment for this project)",
-    usage: "<list|call|check>",
-    description: "List or call Myco tools as JSON, or check a tool's file",
-    help: "Usage: myco tool list | call <tool-name> --json --input <json|@file> [--credential registry|env]\n       myco tool check <file>\n\nList or call Myco tools as JSON. check says whether Myco can read the file that describes another tool.\n",
+    usage: "<list|call>",
+    description: "List or call Myco tools as JSON",
+    help: "Usage: myco tool list | call <tool-name> --json --input <json|@file> [--credential registry|env]\n\nList or call Myco tools as JSON.\n",
     run: async args => { runLaunchPreamble('tool', args); await (await import('./tool.js')).run(args, resolveVaultDir()); },
   },
   open: {
@@ -120,6 +120,13 @@ export const COMMANDS: Record<string, CommandRegistration> = {
     description: "Open the Deployment dashboard in your browser",
     help: "Usage: myco open\n\nOpen the Deployment dashboard in your browser.\n",
     run: async args => { if (!await (await import('./open.js')).run(args)) process.exitCode = 1; },
+  },
+  plugin: {
+    group: "This machine",
+    usage: "check <manifest>",
+    description: "Check the manifest of a Myco plugin",
+    help: async () => (await import('./plugin.js')).PLUGIN_HELP,
+    run: async args => { if (!(await import('./plugin.js')).run(args)) process.exitCode = 1; },
   },
   doctor: {
     group: "This machine",

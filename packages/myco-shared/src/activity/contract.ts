@@ -1,9 +1,9 @@
 /**
- * What a tool says of itself in its file, so that Myco can tell its calls from every other and count them. Data only: how
+ * What a plugin teaches Myco of a tool: which calls are the tool's, and what they are for. Data only: how
  * a harness spells a call is Myco's to know (`calls.ts`, `commands.ts`), and so is what a call counts as (`recognise.ts`).
- * For the authors of such files it is written out in `docs/tool-files.md`.
+ * For their authors it is written out in `docs/plugins.md`.
  */
-export interface ToolDeclaration {
+export interface PluginManifest {
   readonly format: number;
   /** What is stored of the tool. It never changes, where its name may. */
   readonly id: string;

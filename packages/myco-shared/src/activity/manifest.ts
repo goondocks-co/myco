@@ -1,7 +1,7 @@
-/** Reads a tool's file: what it declares, or everything that is wrong with it in words its author can act on. */
+/** Reads a plugin's manifest: what it declares, or everything that is wrong with it in words its author can act on. */
 import { z } from 'zod';
-import type { ToolDeclaration } from './contract.js';
-import { DECLARATIONS } from './declarations/index.js';
+import type { PluginManifest } from './contract.js';
+import { PLUGINS } from './plugins/index.js';
 
 /** The one version of the format there is. */
 const FORMAT = 1;
@@ -61,7 +61,7 @@ const SCHEMA = z.strictObject({
       })),
     }),
   }).optional(),
-}) satisfies z.ZodType<ToolDeclaration>;
+}) satisfies z.ZodType<PluginManifest>;
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : {};
@@ -70,8 +70,8 @@ const texts = (value: unknown): string[] | undefined => value === undefined ? un
 
 interface Fault { at: string; message: string }
 
-/** What does not fit together in a file, or is another tool's, as far as the file can be read: what is there but wrong is another's to tell. */
-function misfits(file: Fields, others: readonly ToolDeclaration[]): Fault[] {
+/** What does not fit together in a manifest, or is another plugin's, as far as it can be read: what is there but wrong is another's to tell. */
+function misfits(file: Fields, others: readonly PluginManifest[]): Fault[] {
   const { id, lineage } = file, recognise = fields(file.recognise), handedWork = fields(fields(lineage).handedWork);
   const servers = texts(recognise.servers), commands = texts(recognise.commands), actions = Object.keys(fields(fields(file.show).actions));
   const toolPrefix = typeof recognise.toolPrefix === 'string' ? recognise.toolPrefix : '';
@@ -87,7 +87,7 @@ function misfits(file: Fields, others: readonly ToolDeclaration[]): Fault[] {
     ...(['gave', 'took'] as const).flatMap((side) => (Array.isArray(handedWork[side]) ? handedWork[side] : []).flatMap((entry: unknown, index) => {
       const { action, started } = fields(entry);
       const at = `lineage.handedWork.${side}.${index}`;
-      if (typeof started === 'string') return started.startsWith(`${id}.`) ? [] : [{ at: `${at}.started`, message: `must begin with the tool's id, such as "${id}.task"` }];
+      if (typeof started === 'string') return started.startsWith(`${id}.`) ? [] : [{ at: `${at}.started`, message: `must begin with the plugin's id, such as "${id}.task"` }];
       if (typeof action !== 'string') return [];
       if (!actions.includes(action)) return [{ at: `${at}.action`, message: 'must be one of "show.actions"' }];
       return action.startsWith(toolPrefix) ? [] : [{ at: `${at}.action`, message: `must begin with "${toolPrefix}", or no call is ever it` }];
@@ -101,16 +101,16 @@ function misfits(file: Fields, others: readonly ToolDeclaration[]): Fault[] {
   ];
 }
 
-export type ToolFile = { tool: ToolDeclaration } | { problems: string[] };
+export type ManifestRead = { plugin: PluginManifest } | { problems: string[] };
 
-/** The tool a file's text declares beside `others`. A file that is not understood in full declares none. */
-export function readToolFile(text: string, others: readonly ToolDeclaration[] = DECLARATIONS): ToolFile {
-  if (new TextEncoder().encode(text).length > FILE_BYTES) return { problems: [`the file may have at most ${FILE_BYTES / 1024} KB`] };
+/** The plugin a manifest's text declares beside `others`. One that is not understood in full declares none. */
+export function readManifest(text: string, others: readonly PluginManifest[] = PLUGINS): ManifestRead {
+  if (new TextEncoder().encode(text).length > FILE_BYTES) return { problems: [`the manifest may have at most ${FILE_BYTES / 1024} KB`] };
   let value: unknown;
-  try { value = JSON.parse(text); } catch (error) { return { problems: [`the file is not JSON: ${(error as Error).message}`] }; }
+  try { value = JSON.parse(text); } catch (error) { return { problems: [`the manifest is not JSON: ${(error as Error).message}`] }; }
   const read = SCHEMA.safeParse(value, { error: inWords });
   const faults: Fault[] = read.success ? [] : read.error.issues.map((issue) => ({ at: issue.path.join('.'),
     message: issue.code === 'invalid_key' ? issue.issues.map(({ message }) => message).join('; ') : issue.message }));
   if (fields(value) === value) faults.push(...misfits(fields(value), others).filter(({ at }) => !faults.some((fault) => fault.at === at)));
-  return read.success && faults.length === 0 ? { tool: read.data } : { problems: faults.map(({ at, message }) => at === '' ? `the file ${message}` : `${at}: ${message}`) };
+  return read.success && faults.length === 0 ? { plugin: read.data } : { problems: faults.map(({ at, message }) => at === '' ? `the manifest ${message}` : `${at}: ${message}`) };
 }
