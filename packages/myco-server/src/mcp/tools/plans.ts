@@ -37,6 +37,11 @@ interface PlanSummary {
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
 /** What decides a save: a status alone is an edit of the shared plan, anything more is capture. */
+const NOT_LINKED = {
+  own: 'This session prepared the handoff itself, so there is no other to link it with. The work can go on.',
+  unproven: 'The handoff names no session that saved this plan itself, so no link is kept. The work can go on.',
+} as const;
+
 export const isPlanStatusOnly = (input: ToolInput): boolean => str(input.id) !== undefined && str(input.status) !== undefined
   && str(input.content) === undefined && str(input.title) === undefined && !Array.isArray(input.tags);
 
@@ -76,7 +81,7 @@ export async function handlePlanReceive(input: ToolInput, { receive }: ToolChang
   if (received === 'no_session') return failure(`Not received: session_id names no session this machine captured in this project. Next call: ${PLAN_BODY_CALL} to read the plan without receiving it.`);
   if (received === null) return failure('Plan not found');
   return { ...inFull(received.row, received.content), handed_over_by: received.from,
-    ...(received.handsOver && received.from === null ? { not_linked: 'The handoff names no session that saved this plan itself, so no link is kept. The work can go on.' } : {}) };
+    ...(received.notLinked === null ? {} : { not_linked: NOT_LINKED[received.notLinked] }) };
 }
 
 export async function handlePlans(input: ToolInput, { db, key, content }: Pick<ToolReader, 'db' | 'key' | 'content'>): Promise<unknown> {

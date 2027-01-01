@@ -9,6 +9,7 @@ export const TOOL_EVIDENCE_VERSION = 1;
  * a turn key or `''` for the session, at most `DOCUMENT_PAGE_BYTES` encoded, and never spans chunks. A body chunk
  * holds one body, uncompressed, for a record that would not fit an empty page.
  */
+import type { HandedWorkEvidence } from '@goondocks/myco-shared/activity/handed-work';
 import { DocumentFailure, DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { vocabulary, type UnknownWord } from '@goondocks/myco-shared/member-protocol';
 import { utf8, utf8Preview } from '../hash.js';
@@ -41,6 +42,8 @@ export interface DocRecord {
   tool_role?: ToolCallRole;
   /** Publication evidence consumed before the record is placed on a page. */
   captured_myco_activity?: MycoActivity;
+  /** What the call proves of work handed over, taken while its answer is whole and kept apart from the record. */
+  captured_handed_work?: HandedWorkEvidence[];
   /** This canonical call has contributed to its turn's activity count. */
   myco_activity_counted?: true;
   bodies?: Record<string, BodyRef>;
@@ -141,7 +144,7 @@ function isDocRecord(value: Record<string, unknown>, kind: RecordKind): value is
     && (src === undefined || (Array.isArray(src) && src.length === 3 && typeof src[0] === 'string'
       && typeof src[1] === 'number' && typeof src[2] === 'number'))
     && (value.tool_role === undefined || value.tool_role === 'script' || value.tool_role === 'script-child' || value.tool_role === 'direct')
-    && value.captured_myco_activity === undefined && (value.myco_activity_counted === undefined || value.myco_activity_counted === true)
+    && value.captured_myco_activity === undefined && value.captured_handed_work === undefined && (value.myco_activity_counted === undefined || value.myco_activity_counted === true)
     && (value.bodies === undefined || (object(value.bodies) && Object.values(value.bodies).every(bodyRef)));
 }
 

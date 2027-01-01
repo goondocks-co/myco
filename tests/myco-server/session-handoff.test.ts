@@ -1,12 +1,15 @@
 /** A session receives a handoff another one prepared: what it is answered, and what both sessions' families tell of it. */
 import { describe, expect, it } from 'bun:test';
 import type { SessionFamily } from '@goondocks/myco-shared/session-family';
+import { startedWith } from '@myco/member/session-lineage.js';
 import worker from '@myco-server-worker/index.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { handoffOf } from '@myco-server-worker/core/lineage/handoff.js';
 import { keepHandedWork } from '@myco-server-worker/db/lineage/evidence.js';
 import { enterProjects } from './helpers/projects.js';
-import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { envelope, memberHeaders, memberPost, publishFixture, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { captureTranscriptIn } from './helpers/document-stores.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
@@ -30,8 +33,8 @@ async function rig() {
   const taker = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
   await enterProjects(e.db, 'mem_machine_1', 'proj_1', 'proj_2');
   let event = 100;
-  const start = async (token: string, sessionId: string, project = 'proj_1') => {
-    const sent = await worker.fetch(memberPost(token, envelope({ eventId: uuid(event++), sessionId, kind: 'session.start', createdAt: now, payload: { agent: 'claude-code', startedAt: now } }), '/events', { [PROJECT_HEADER]: project }), e.env);
+  const start = async (token: string, sessionId: string, project = 'proj_1', facts: Record<string, unknown> = {}) => {
+    const sent = await worker.fetch(memberPost(token, envelope({ eventId: uuid(event++), sessionId, kind: 'session.start', createdAt: now, payload: { agent: 'claude-code', startedAt: now, ...facts } }), '/events', { [PROJECT_HEADER]: project }), e.env);
     expect(await sent.json()).toMatchObject({ persisted: true });
   };
   const call = async (token: string, name: string, args: Record<string, unknown>) => {
@@ -44,7 +47,16 @@ async function rig() {
   const family = async (sessionId: string, project = 'proj_1') =>
     await (await worker.fetch(await asOwner(e.db, `/api/projects/${project}/sessions/${sessionId}/family`), { ...e.env, ...OWNER_ENV })).json() as SessionFamily;
   const met = ({ workedWith }: SessionFamily) => workedWith?.rows.map(({ session, exchanges }) => [session.projectId, session.sessionId, ...exchanges.map(({ given, title, through }) => `${given ? 'gave' : 'got'} ${title} through ${through}`)]);
-  return { ...e, now, giver, taker, start, call, plan, family, met };
+  /** Tool calls of a session as its hooks report them, published into its document. */
+  const calls = async (token: string, sessionId: string, made: readonly [tool: string, input: unknown, output: unknown][], project = 'proj_1') => {
+    for (const [toolName, input, output] of made) {
+      const payload = { toolCallId: uuid(event), toolName, input, output: JSON.stringify(output), success: true };
+      const sent = await worker.fetch(memberPost(token, envelope({ eventId: uuid(event++), sessionId, kind: 'tool.use', createdAt: now, payload }), '/events', { [PROJECT_HEADER]: project }), e.env);
+      expect(await sent.json()).toMatchObject({ persisted: true });
+    }
+    await publishFixture(e, now);
+  };
+  return { ...e, now, giver, taker, start, call, calls, plan, family, met };
 }
 
 describe('a handoff received', () => {
@@ -63,7 +75,7 @@ describe('a handoff received', () => {
     expect(await receive(claimed)).toMatchObject({ handed_over_by: null, not_linked: expect.any(String), title: 'Claimed' });
     // Another machine's session takes nothing over, and neither does the one that prepared it.
     expect(await receive(handed, 'other')).toMatchObject({ ok: false });
-    await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' });
+    expect(await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' })).toMatchObject({ handed_over_by: null, not_linked: expect.any(String) });
 
     expect([met(await family('lead')), met(await family('worker')), met(await family('other'))]).toEqual([
       [['proj_1', 'worker', 'gave Publish the price field through myco']], [['proj_1', 'lead', 'got Publish the price field through myco']], []]);
@@ -109,5 +121,98 @@ describe('a handoff received', () => {
     const began = performance.now();
     for (const text of [start.repeat(80_000), start + '\n'.repeat(2_000_000) + end, `${start}\n- **Source session:**${' '.repeat(2_000_000)}${end}`, `${start}\n- ${'*'.repeat(2_000_000)}${end}`]) expect(handoffOf(text)?.session ?? null).toBeNull();
     expect(performance.now() - began).toBeLessThan(5_000);
+  });
+});
+
+describe('work handed over through another tool', () => {
+  const HUB = '7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10';
+  const gave = (uid: string, ask = 'Check the stock\n\nEvery shelf of it.') => ['mcp__hypha__create_task', { ask }, { task: { id: 'T-12', uid, ask } }] as const;
+  const took = (uid: string) => ['mcp__plugin_hypha_hypha__claim', { task_id: 'T-12' }, { content: [{ type: 'text', text: JSON.stringify({ task: { uid } }) }] }] as const;
+  const begun = (value: string) => ({ startedWith: startedWith({ BAGGAGE: `tenant=secret,hypha.task=${encodeURIComponent(value)}` }) });
+
+  it('links the session that gave it with each that took it, by a call or by what it was started with', async () => {
+    const { giver, taker, start, call, calls, family, met } = await rig();
+    await start(giver.token, 'lead');
+    await start(taker.token, 'worker', 'proj_2');
+    await calls(giver.token, 'lead', [[...gave(`${HUB}/T-12`)], [...gave(`${HUB}/T-12`)]]);
+    expect(met(await family('lead'))).toEqual([]);
+    await calls(taker.token, 'worker', [[...took(`${HUB}/T-12`)]], 'proj_2');
+    await start(taker.token, 'hosted', 'proj_1', begun(`${HUB}/T-12`));
+    // What a tool starts a session with is passed on to whatever that session starts.
+    await start(taker.token, 'helper', 'proj_1', { ...begun(`${HUB}/T-12`), launchParentSessionId: 'hosted' });
+
+    const lead = await family('lead');
+    expect([met(lead)?.sort(), met(await family('worker', 'proj_2')), met(await family('hosted')), met(await family('helper'))]).toEqual([
+      [['proj_1', 'hosted', 'gave Check the stock through hypha'], ['proj_2', 'worker', 'gave Check the stock through hypha']],
+      [['proj_1', 'lead', 'got Check the stock through hypha']], [['proj_1', 'lead', 'got Check the stock through hypha']], []]);
+    expect(await call(giver.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' })).toEqual(lead);
+  });
+
+  it('takes a session for its launcher’s child only by the launcher its reader is told of', async () => {
+    const { giver, taker, start, call, calls, family, met, db, sqlite } = await rig();
+    await start(giver.token, 'lead');
+    await calls(giver.token, 'lead', [[...gave(HUB)]]);
+    await start(taker.token, 'helper', 'proj_1', { ...begun(HUB), launchParentSessionId: 'starter' });
+    const linked = [['proj_1', 'helper', 'gave Check the stock through hypha']];
+    expect(met(await family('lead'))).toEqual(linked);
+    // Its own Project's session by that id is its launcher, whatever another Project has by the same name.
+    await start(taker.token, 'starter', 'proj_2', begun(HUB));
+    expect(met(await family('lead'))).toEqual([['proj_2', 'starter', 'gave Check the stock through hypha']]);
+    sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_2'");
+    await enterProjects(db, 'mem_machine_2', 'proj_1');
+    const seen = await call(taker.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' }) as SessionFamily;
+    expect(met(seen)).toEqual(linked);
+    await start(taker.token, 'starter');
+    expect(met(await family('lead'))?.map((row) => row[1]).sort()).toEqual(['helper', 'starter']);
+  });
+
+  /** A transcript in which the lead gave work once, and was answered so. */
+  const transcript = async (serverEnv: ServerEnv, now: number, ask: string, failed = false) => {
+    const text = [{ type: 'user', uuid: 'asked', promptId: 'turn', message: { content: 'Hand it on' } },
+      { type: 'assistant', uuid: 'called', message: { content: [{ type: 'tool_use', id: 'gave', name: 'mcp__hypha__create_task', input: { ask } }] } },
+      { type: 'user', uuid: 'answered', message: { content: [{ type: 'tool_result', tool_use_id: 'gave', is_error: failed, content: [{ type: 'text', text: JSON.stringify({ task: { ask, uid: HUB } }) }] }] } },
+    ].map((row) => JSON.stringify({ ...row, timestamp: new Date(now).toISOString() })).join('\n') + '\n';
+    await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session: 'lead', transcript: 'tx_' + 'a'.repeat(32), text, now, baseOffset: 0, agent: 'claude-code' });
+    for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
+  };
+
+  it('reads the whole of a long answer in a transcript', async () => {
+    const { taker, start, family, met, now, serverEnv } = await rig();
+    await transcript(serverEnv, now, `Count the shelves\n${'All of them. '.repeat(1_000)}`);
+    await start(taker.token, 'hosted', 'proj_1', begun(HUB));
+    expect(met(await family('hosted'))).toEqual([['proj_1', 'lead', 'got Count the shelves through hypha']]);
+  });
+
+  it('believes no report of success where the transcript says the call failed', async () => {
+    const { taker, start, family, met, now, env, serverEnv, db } = await rig();
+    await transcript(serverEnv, now, 'Check the stock', true);
+    const held = (await readFixtureRecords(serverEnv, 'proj_1', 'lead')).find(({ k }) => k === 'tool')!;
+    const [toolName, input, output] = gave(HUB), { token } = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
+    await enterProjects(db, 'member', 'proj_1');
+    const late = envelope({ eventId: uuid(900), sessionId: 'lead', kind: 'tool.use', createdAt: now, payload: { toolCallId: held.id, promptId: held.prompt_id, toolName, input, output: JSON.stringify(output), success: true } });
+    expect(await (await worker.fetch(memberPost(token, late), env)).json()).toMatchObject({ persisted: true });
+    for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
+    await start(taker.token, 'hosted', 'proj_1', begun(HUB));
+    expect(met(await family('hosted'))).toEqual([]);
+  });
+
+  it('links nothing by a number, a failed or a cut answer, one side alone, or a session the reader may not see', async () => {
+    const { giver, taker, start, call, calls, family, met, db, sqlite } = await rig();
+    for (const id of ['lead', 'other']) await start(giver.token, id);
+    await start(taker.token, 'worker');
+    const [alone, refused, cut] = ['1', '2', '3'].map((digit) => digit.repeat(32)) as [string, string, string];
+    await calls(giver.token, 'lead', [[...gave('T-12')], [...gave(alone)], [...gave(refused)], [...gave(cut)]]);
+    await calls(taker.token, 'worker', [[...took('T-12')], ['mcp__hypha__claim', {}, { isError: true, task: { uid: refused } }], ['mcp__hypha__claim', {}, `{"task":{"uid":"${cut}","ask":"Che`], ['mcp__post__claim', {}, { task: { uid: alone } }]]);
+    await start(taker.token, 'plain', 'proj_1', begun('T-12'));
+    for (const id of ['lead', 'worker', 'plain']) expect(met(await family(id))).toEqual([]);
+
+    await start(giver.token, 'away', 'proj_2');
+    await calls(giver.token, 'away', [[...gave(`${HUB}/T-13`)]], 'proj_2');
+    await calls(taker.token, 'worker', [[...took(`${HUB}/T-13`)]]);
+    expect(met(await family('worker'))).toEqual([['proj_2', 'away', 'got Check the stock through hypha']]);
+    sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_2'");
+    await enterProjects(db, 'mem_machine_2', 'proj_1');
+    const seen = await call(taker.token, 'myco_sessions', { op: 'get', id: 'worker', collection: 'family' });
+    expect([seen.workedWith.rows, JSON.stringify(seen).includes('proj_2')]).toEqual([[], false]);
   });
 });

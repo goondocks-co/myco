@@ -15,7 +15,8 @@ export interface KnowledgeSeed {
 }
 
 /**
- * A spore superseded by a broader one, both citing a session, a plan saved over MCP, and the context a prompt hook
+ * A spore superseded by a broader one, both citing a session, a plan saved over MCP, a handoff one session took over from
+ * another, and the context a prompt hook
  * was served (the answer and the spores it carried) before its prompt was captured.
  */
 export async function seedKnowledge(target: SeedTarget, sessionId: string, word: string, stamp: number): Promise<KnowledgeSeed> {
@@ -43,6 +44,11 @@ export async function seedKnowledge(target: SeedTarget, sessionId: string, word:
   expect(await context.json()).toMatchObject({ parts: [{ kind: 'spores' }] });
   await event(target, sessionId, 'prompt', { promptId: served.promptId, text, origin: 'user' }, stamp + 40);
   await documentsPublished(target, sessionId);
+  const tookOver = `upgrade-took-over-${stamp}`;
+  await event(target, tookOver, 'session.start', { agent: 'claude-code', branch: 'upgrade', startedAt: stamp + 41 }, stamp + 41);
+  const handed = await mcp(target, 'myco_plans', { op: 'save', session_id: sessionId, plan_key: `upgrade-handed-${stamp}`, title: 'Finish the upgrade', project: target.projectId,
+    content: `# Finish the upgrade\n\n<!-- myco-handoff:start -->\n- **Source session:** ${sessionId}\n<!-- myco-handoff:end -->\n` });
+  expect(await mcp(target, 'myco_plans', { op: 'receive', id: handed.id, session_id: tookOver, project: target.projectId })).toMatchObject({ handed_over_by: sessionId });
   return { spores, plans: { saved: String(saved.id) }, served };
 }
 

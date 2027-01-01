@@ -35,6 +35,7 @@ import { DocumentWriter, type DocumentLayout, type SealedRecord, type WriterMark
 import { ensureSessionLifecycle, presentedDatesAfterPublication, settlePublishedTurn } from '../db/documents/lifecycle.js';
 import { actionAdded, callActivity, recordMycoFields, toolContribution } from '../content/activity.js';
 import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToolState, sessionStatistics, toolFiles, type ToolState } from '../content/tool-rollup.js';
+import { evidenceOfCalls, type EvidenceSaid } from '../db/lineage/evidence.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
 import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
@@ -178,6 +179,8 @@ export class DocumentBatch {
   private readonly paths = new Map<string, { n: number; edits: number; at: number; turn: string | null }>();
   private readonly toolChanges: { owner: string; record: DocRecord; held: DocRecord | null; harness: string | null }[] = [];
   private readonly mycoActivity: MycoActivityEntry[] = [];
+  /** What the calls of this batch prove of work handed to or from another session. */
+  private readonly handedWork: EvidenceSaid[] = [];
   private rewrittenBefore: number | null = null;
   private fallbackHarness: string | null | undefined;
   private readonly mycoCalls = new Map<string, DocRecord & { harness: string | null }>();
@@ -326,20 +329,20 @@ export class DocumentBatch {
     const bytes = this.toolChanges.reduce((sum, change) => sum + 500 + new TextEncoder().encode(JSON.stringify({
       name: change.record.tool_name, myco: change.record.myco_tool, op: change.record.myco_op, files: change.record.files_affected,
     })).length * 8, 0) + this.writer.touched.size * 1_000;
-    return toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts).length + DOCUMENT_COMMIT_FIXED_STATEMENTS + this.writer.metadataStatementCount + Math.ceil(bytes / STATEMENT_JSON_BYTES) * 5 + jsonPages(transcriptPlanRows(this.transcriptPlans)).length * PLAN_STATEMENTS_PER_PAGE + jsonPages(this.mycoActivity).length;
+    return toolPromptLinkStatements(this.projectId, this.sessionId, this.toolPrompts).length + DOCUMENT_COMMIT_FIXED_STATEMENTS + this.writer.metadataStatementCount + Math.ceil(bytes / STATEMENT_JSON_BYTES) * 5 + jsonPages(transcriptPlanRows(this.transcriptPlans)).length * PLAN_STATEMENTS_PER_PAGE + jsonPages(this.mycoActivity).length + jsonPages(this.handedWork).length;
   }
 
   private mark(): { writer: WriterMark; counts: DocumentBatch['counts']; records: number; lastRecordAt: number | null; latestTurn: TurnOrderKey | null;
     firstInstruction: InstructionTurn | null; unplaced: number; unresolved: number; inserted: number; newPrompts: number; turns: Map<string, string | null>;
     added: Map<string, TurnAdded>; toolPrompts: ToolPromptLinks;
     resolved: Set<string>; paths: Map<string, { n: number; edits: number; at: number; turn: string | null }>; toolChanges: number; mycoCalls: Map<string, DocRecord & { harness: string | null }>;
-    transcriptPlans: Map<string, TranscriptPlan>; latestUserPrompt: number | null; mycoActivity: number } {
+    transcriptPlans: Map<string, TranscriptPlan>; latestUserPrompt: number | null; mycoActivity: number; handedWork: number } {
     this.floor = this.writer.versions;
     return {
       writer: this.writer.mark(), toolPrompts: new ToolPromptLinks(this.toolPrompts), counts: { ...this.counts }, records: this.records, lastRecordAt: this.lastRecordAt, latestTurn: this.latestTurn,
       firstInstruction: this.firstInstruction, unplaced: this.unplaced, unresolved: this.unresolved, inserted: this.inserted.length,
       newPrompts: this.newPrompts.length, turns: new Map(this.turns), added: new Map([...this.added].map(([owner, held]) => [owner, { ...held }])), resolved: new Set(this.resolved), paths: new Map(this.paths),
-      toolChanges: this.toolChanges.length, mycoCalls: new Map(this.mycoCalls), transcriptPlans: new Map(this.transcriptPlans), latestUserPrompt: this.latestUserPrompt, mycoActivity: this.mycoActivity.length,
+      toolChanges: this.toolChanges.length, mycoCalls: new Map(this.mycoCalls), transcriptPlans: new Map(this.transcriptPlans), latestUserPrompt: this.latestUserPrompt, mycoActivity: this.mycoActivity.length, handedWork: this.handedWork.length,
     };
   }
 
@@ -352,6 +355,7 @@ export class DocumentBatch {
     this.newPrompts.splice(mark.newPrompts);
     this.toolChanges.splice(mark.toolChanges);
     this.mycoActivity.splice(mark.mycoActivity);
+    this.handedWork.splice(mark.handedWork);
     for (const [into, from] of [[this.toolPrompts, mark.toolPrompts], [this.turns, mark.turns], [this.added, mark.added], [this.paths, mark.paths], [this.mycoCalls, mark.mycoCalls],
       [this.transcriptPlans, mark.transcriptPlans]] as const) {
       (into as Map<string, unknown>).clear();
@@ -411,6 +415,8 @@ export class DocumentBatch {
       const record = incoming.k === 'tool' ? { ...incoming, harness: incoming.harness ?? harness } : incoming;
       const activity = record.captured_myco_activity;
       delete record.captured_myco_activity;
+      const handedWork = record.captured_handed_work ?? [];
+      delete record.captured_handed_work;
       if (record.k === 'tool') {
         record.files_affected = toolFiles(record, harness);
         const myco = recordMycoFields(record);
@@ -426,6 +432,9 @@ export class DocumentBatch {
       }
       const newPlan = record.k === 'plan' && !(await this.planHeld(owner, planKeyOf(record)));
       const placed = await this.writer.upsert(record, owner);
+      // Another report of the call may have said already that it failed.
+      const stands = placed.outcome === 'unchanged' ? placed.held : placed.record;
+      if (stands.success === 1 && stands.reported_error !== true) for (const said of handedWork) this.handedWork.push({ ...said, at: record.created_at });
       if (placed.outcome !== 'unchanged') owner = placed.owner;
       out.push(placed.outcome === 'unchanged' ? null : placed.record);
       if (placed.outcome === 'unchanged') continue;
@@ -670,6 +679,7 @@ export class DocumentBatch {
     const ofSession = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
     statements.push(...turnStatisticsStatements(key, [...statistics, ...ofSession], statistics.map(change => change.id)));
     statements.push(...turnMycoActivityStatements(key, this.mycoActivity));
+    statements.push(...evidenceOfCalls(p, s, this.handedWork));
     const session = chunkState === 'live' && (this.writer.touched.size > 0 || this.transcriptPlans.size > 0)
       ? sessionRowStatements(p, s, this.doc, this.transcriptPlans, this.latestUserPrompt, this.lastRecordAt, now)
       : { full: [], guarded: undefined };

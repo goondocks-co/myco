@@ -1,3 +1,4 @@
+import { handedWorkOfStart } from '@goondocks/myco-shared/activity/handed-work';
 import { heldDigestPrefix, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
@@ -6,6 +7,7 @@ import { kindIdentityCount, sessionChecks, type CaptureCheck, type SegmentAdmiss
 import type { CommitPoint } from '../db/capture/sessions.js';
 import { attachmentProjection } from '../db/capture/attachments.js';
 import { planPrior, planProjections } from '../db/capture/plans.js';
+import { evidenceOfStart } from '../db/lineage/evidence.js';
 import { importedTitle as importedTitleStatement, nameProjectFromStart, sessionCommit as sessionCommitStatement, sessionStartFacts, type Stored } from '../db/capture/sessions.js';
 import { segmentProjections, segmentReads, type HeldSegmentRow } from '../db/capture/transcripts.js';
 
@@ -216,6 +218,7 @@ const sessionStart = ({ ctx, e, p, spec }: Inputs): KindPlan => {
       }),
       ...(projectName === null ? [] : [nameProjectFromStart(at, projectName)]),
       ...sessionCommit(ctx, e, p, 'session_start', startedAt),
+      ...evidenceOfStart(at, handedWorkOfStart((p.startedWith as string[] | undefined) ?? []).map((said) => ({ ...said, at: startedAt }))),
     ],
     lifecycle: { dates: presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)) },
     reads: [],

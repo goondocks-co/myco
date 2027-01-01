@@ -1,3 +1,4 @@
+import { STARTED_WITH } from '@goondocks/myco-shared/activity/exchange';
 import { MAX_BLOB_BYTES } from '../constants.js';
 import { utf8 } from '../hash.js';
 import { AHEAD_OF_CLOCK, aheadOfClock, ID_GRAMMAR, MAX_ID_CHARS, MAX_PAYLOAD_BYTES, type ClockSource, type Refused } from './envelope.js';
@@ -111,6 +112,7 @@ export const KINDS: readonly KindSpec[] = [
       parentSessionId: { bound: { type: 'sessionId' }, column: 'parent_session_id' },
       parentReason: str(64, 'parent_reason'),
       launchParentSessionId: { bound: { type: 'sessionId' }, column: 'launch_parent_session_id' },
+      startedWith: { bound: { type: 'stringArray', ...STARTED_WITH } },
     },
     projection: 'sessions',
   },

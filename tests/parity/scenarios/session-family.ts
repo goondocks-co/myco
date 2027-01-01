@@ -1,4 +1,4 @@
-import { launchParentSession } from '@myco/member/session-lineage.js';
+import { launchParentSession, startedWith } from '@myco/member/session-lineage.js';
 import { expect } from 'bun:test';
 import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import { MEMBER_ID, type ParityScenario, type ParityTarget } from '../harness.ts';
@@ -82,6 +82,18 @@ export const sessionFamilyParity: ParityScenario = {
     for (const [name, other, given] of [['leaf', 'next', true], ['next', 'leaf', false]] as const) {
       const told = await route(target, ownerHeaders, id(name));
       expect(told.workedWith?.rows.map(({ session, exchanges }) => [session.sessionId, exchanges.map((one) => [one.given, one.title, one.through])])).toEqual([[id(other), [[given, 'Publish the price field', 'myco']]]]);
+      expect(await tool(target, id(name))).toEqual(told);
+    }
+
+    // Work given through another tool: the call that gave it and the start of the session it was given to name one value.
+    const uid = `${crypto.randomUUID()}/T-1`;
+    await start('asked', stamp + 11);
+    await event(target, id('asked'), 'tool.use', { toolCallId: crypto.randomUUID(), toolName: 'mcp__hypha__create_task', input: {}, output: JSON.stringify({ task: { uid, ask: 'Count the shelves' } }), success: true }, stamp + 11);
+    await start('host', stamp + 12, { startedWith: startedWith({ BAGGAGE: `hypha.task=${encodeURIComponent(uid)}` }) });
+    await untilPublished(target, async () => (await route(target, ownerHeaders, id('asked'))).workedWith?.rows ?? [], (rows) => rows.length > 0);
+    for (const [name, other, given] of [['asked', 'host', true], ['host', 'asked', false]] as const) {
+      const told = await route(target, ownerHeaders, id(name));
+      expect(told.workedWith?.rows.map(({ session, exchanges }) => [session.sessionId, exchanges.map((one) => [one.given, one.title, one.through])])).toEqual([[id(other), [[given, 'Count the shelves', 'hypha']]]]);
       expect(await tool(target, id(name))).toEqual(told);
     }
 

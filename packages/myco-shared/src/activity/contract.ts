@@ -1,12 +1,35 @@
 /**
- * What a tool says of itself, so that Myco can tell its calls from every other and count them. Data only: how a harness
- * spells a call is Myco's to know (`calls.ts`, `commands.ts`), and so is what a call counts as (`recognise.ts`).
+ * What a plugin teaches Myco of a tool: which calls are the tool's, and what they are for. Data only: how
+ * a harness spells a call is Myco's to know (`calls.ts`, `commands.ts`), and so is what a call counts as (`recognise.ts`).
+ * For their authors it is written out in `docs/plugins.md`.
  */
-export interface ToolDeclaration {
+export interface PluginManifest {
+  readonly format: number;
   /** What is stored of the tool. It never changes, where its name may. */
   readonly id: string;
   /** What people read. */
   readonly name: string;
+  readonly recognise: ToolCalls;
+  readonly show?: {
+    /**
+     * What it is called for, in words: by the name of its server's tool, with `:` and the operation where it has several,
+     * or by the first words of its command. Any other use of it counts as `OTHER_ACTION`.
+     */
+    readonly actions?: Readonly<Record<string, string>>;
+  };
+  readonly lineage?: {
+    /** Which of its uses give a session's work away and which take it. Two sessions that name one value belong together. */
+    readonly handedWork: { readonly gave: readonly EvidenceOfCall[]; readonly took: readonly (EvidenceOfCall | EvidenceOfStart)[] };
+  };
+}
+
+/** An action of the tool's server, and where its call holds the value: `asked` or `answer`, then field names. */
+export interface EvidenceOfCall { readonly action: string; readonly exchange: string; readonly title?: string }
+/** The member of `BAGGAGE` that holds the value in a session the tool started with its work. */
+export interface EvidenceOfStart { readonly started: string }
+
+/** Which calls are a tool's. */
+export interface ToolCalls {
   /** The MCP servers that are this tool, by their exact names. */
   readonly servers?: readonly string[];
   /** How the names of its server's tools begin. With it, such a name is the tool's also where a harness names no server. */
@@ -17,11 +40,6 @@ export interface ToolDeclaration {
   readonly commands?: readonly string[];
   /** The command that calls a tool of its server: the words it starts with, the option that holds the arguments, and every option that takes the word after it. */
   readonly toolCommand?: { readonly words: string; readonly input: string; readonly valued: readonly string[] };
-  /**
-   * What it is called for, in words: by the name of its server's tool, with `:` and the operation where it has several,
-   * or by the first words of its command. Any other command of it counts as `OTHER_ACTION`.
-   */
-  readonly actions?: Readonly<Record<string, string>>;
 }
 
 /** One thing a declared tool was called for. */

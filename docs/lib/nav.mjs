@@ -43,6 +43,11 @@ export const NAV = [
         title: 'Tools and skills',
         summary: 'Search, follow a source and record a finding.',
       },
+      {
+        slug: 'plugins',
+        title: 'Plugins',
+        summary: 'Teach Myco what another tool does, with one manifest.',
+      },
     ],
   },
   {

@@ -29,7 +29,7 @@ interface BodyChunkWrite { chunkNo: number; text: string; ref: BodyRef }
 interface PageWrite { owner: string; page: number; chunkNo: number; records: number; bytes: number }
 export interface DocumentLayout { pageChunks: PageChunkWrite[]; bodyChunks: BodyChunkWrite[]; pages: PageWrite[] }
 
-type Upsert = { outcome: 'inserted'; owner: string; record: DocRecord } | { outcome: 'merged'; owner: string; record: DocRecord; held: DocRecord } | { outcome: 'unchanged' };
+type Upsert = { outcome: 'inserted'; owner: string; record: DocRecord } | { outcome: 'merged'; owner: string; record: DocRecord; held: DocRecord } | { outcome: 'unchanged'; held: DocRecord };
 
 /** The writer's changes as they stood at a mark, restored by `undo`. */
 export interface WriterMark {
@@ -360,7 +360,7 @@ export class DocumentWriter {
         if (at < 0) continue;
         const held = page.records[at]!;
         const merged = mergeRecord(held, record);
-        if (JSON.stringify(merged) === JSON.stringify(held)) return { outcome: 'unchanged' };
+        if (JSON.stringify(merged) === JSON.stringify(held)) return { outcome: 'unchanged', held };
         this.keep(page);
         const fitted = this.fit(merged);
         page.records[at] = fitted;

@@ -1,3 +1,4 @@
+import { isExchange, STARTED_MEMBERS, STARTED_WITH } from '@goondocks/myco-shared/activity/exchange';
 import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
 
 /** OpenTelemetry's environment-variable carrier for W3C Baggage. */
@@ -11,24 +12,35 @@ const BAGGAGE_MEMBER = /^[ \t]*([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]*=[ \t]*([\x21\
 /** A session id as a launcher can name one: no whitespace or control characters. */
 const SESSION_ID_SHAPE = /^[^\s\p{Cc}]+$/u;
 
-/**
- * The launching conversation named in valid baggage, within the wire bound and distinct from this session.
- * Malformed or conflicting baggage supplies no launch parent.
- */
-export function launchParentSession(sessionId: string, env: NodeJS.ProcessEnv): string | undefined {
+/** The members of valid baggage named in `wanted`, decoded. Malformed baggage, or one member with two values, names nothing. */
+function baggageMembers(env: NodeJS.ProcessEnv, wanted: readonly string[]): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
   const baggage = env[BAGGAGE_ENV];
-  if (baggage === undefined || baggage === '') return undefined;
-  let named: string | undefined;
+  if (baggage === undefined || baggage === '') return found;
+  const nothing = new Map<string, string>();
   for (const member of baggage.split(',')) {
     const match = BAGGAGE_MEMBER.exec(member);
-    if (match === null) return undefined;
-    if (match[1] !== LAUNCH_PARENT_BAGGAGE_KEY) continue;
+    if (match === null) return nothing;
+    const name = match[1]!;
+    if (!wanted.includes(name)) continue;
     let value: string;
     try { value = decodeURIComponent(match[2]!); }
-    catch { return undefined; }
-    if (named !== undefined && named !== value) return undefined;
-    named = value;
+    catch { return nothing; }
+    if (found.has(name) && found.get(name) !== value) return nothing;
+    found.set(name, value);
   }
+  return found;
+}
+
+/** The launching conversation named in the baggage, within the wire bound and distinct from this session. */
+export function launchParentSession(sessionId: string, env: NodeJS.ProcessEnv): string | undefined {
+  const named = baggageMembers(env, [LAUNCH_PARENT_BAGGAGE_KEY]).get(LAUNCH_PARENT_BAGGAGE_KEY);
   if (named === undefined || named.length > MAX_ID_CHARS || !SESSION_ID_SHAPE.test(named) || named === sessionId) return undefined;
   return named;
+}
+
+/** The work a tool started this session with, each as `<member>=<value>`. Nothing else of the baggage leaves the machine. */
+export function startedWith(env: NodeJS.ProcessEnv): string[] | undefined {
+  const work = [...baggageMembers(env, STARTED_MEMBERS)].filter(([, value]) => isExchange(value)).map(([member, value]) => `${member}=${value}`);
+  return work.length === 0 ? undefined : work.slice(0, STARTED_WITH.maxItems);
 }

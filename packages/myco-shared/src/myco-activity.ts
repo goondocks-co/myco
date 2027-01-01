@@ -32,21 +32,39 @@ function decoded(value: unknown): unknown {
   try { return JSON.parse(value) as unknown; } catch { return undefined; }
 }
 
-/** Decodes the MCP packet, the tool's JSON text, or the harness's text block carrying that JSON. */
-function answer(output: unknown): Record<string, unknown> | undefined {
+/** No answer, or a text that begins as JSON and is not. */
+const unreadable = (value: unknown): boolean => value === undefined || value === null
+  || typeof value === 'string' && (value.trim() === '' || /^\s*[{[]/.test(value) && decoded(value) === undefined);
+
+/**
+ * What a call was answered: the MCP packet, the tool's JSON text, or the harness's text block carrying that JSON, each
+ * unwrapped to the object the tool gave; null where it answered something else. Undefined where the answer is none, says
+ * it failed, or is JSON that was cut, which could have said so.
+ */
+export function callAnswer(output: unknown): Record<string, unknown> | null | undefined {
+  if (unreadable(output)) return;
   const decodedOutput = decoded(output);
   const hook = object(decodedOutput);
   if (hook?.result_type !== undefined && hook.result_type !== 'success') return;
+  if (hook?.result_type === 'success' && unreadable(hook.text_result_for_llm)) return;
   const parsed = hook?.result_type === 'success' ? decoded(hook.text_result_for_llm) : decodedOutput;
   const envelope = object(parsed);
+  if (envelope?.jsonrpc === '2.0' && envelope.error !== undefined) return;
   const packet = envelope?.jsonrpc === '2.0' ? object(envelope.result) : envelope;
   if (packet?.isError === true || packet?.is_error === true || packet?.ok === false) return;
   const structured = object(packet?.structuredContent ?? packet?.structured_content);
   const blocks: unknown = packet?.content ?? parsed;
-  const block = Array.isArray(blocks) && blocks.length === 1 ? object(blocks[0]) : undefined;
-  const body = structured ?? (block?.type === 'text' || block?.type === 'output_text' ? object(decoded(block.text)) : packet);
-  const result = body !== undefined && Object.hasOwn(body, 'result') ? object(body.result) : body;
-  return body?.ok === false || result?.ok === false ? undefined : result;
+  const texts = Array.isArray(blocks) ? blocks.map(object).filter((block) => block?.type === 'text' || block?.type === 'output_text') : [];
+  if (structured === undefined && texts.some((block) => unreadable(block!.text))) return;
+  const told = structured !== undefined ? [structured] : texts.length > 0 ? texts.map((block) => object(decoded(block!.text))).filter((held) => held !== undefined) : packet === undefined ? [] : [packet];
+  return told.some((body) => body.ok === false) ? undefined : told[0] ?? null;
+}
+
+/** What a tool of Myco's own answered, which stands under `result` where its packet carries more. */
+function answer(output: unknown): Record<string, unknown> | undefined {
+  const body = callAnswer(output);
+  const result = body && Object.hasOwn(body, 'result') ? object(body.result) : body;
+  return result?.ok === false ? undefined : result ?? undefined;
 }
 
 function searchType(value: unknown): value is SearchResult['type'] {

@@ -121,6 +121,13 @@ export const COMMANDS: Record<string, CommandRegistration> = {
     help: "Usage: myco open\n\nOpen the Deployment dashboard in your browser.\n",
     run: async args => { if (!await (await import('./open.js')).run(args)) process.exitCode = 1; },
   },
+  plugin: {
+    group: "This machine",
+    usage: "check <manifest>",
+    description: "Check the manifest of a Myco plugin",
+    help: async () => (await import('./plugin.js')).PLUGIN_HELP,
+    run: async args => { if (!(await import('./plugin.js')).run(args)) process.exitCode = 1; },
+  },
   doctor: {
     group: "This machine",
     usage: "[--all]",
