@@ -3,8 +3,11 @@
 /** The tool that says so, by the id it is declared with. */
 export const HANDOFF_SOURCE = 'myco';
 
-const BLOCK = /<!-- myco-handoff:start -->([^]*?)<!-- myco-handoff:end -->/;
-const SOURCE_SESSION = /^[ \t]*-[ \t]*\*\*Source session:\*\*[ \t]*`?([A-Za-z0-9._:-]{1,384})`?[ \t]*$/m;
+const START = '<!-- myco-handoff:start -->', END = '<!-- myco-handoff:end -->';
+const SOURCE_SESSION = /^[ \t]*[-*][ \t]+\**Source session:?\**:?[ \t]*`?([A-Za-z0-9][A-Za-z0-9._:-]{0,383})/im;
 
-/** The session that handed the plan's work over, as its handoff block names it; null for a plan that hands nothing over. */
-export const handoffSource = (content: string): string | null => SOURCE_SESSION.exec(BLOCK.exec(content)?.[1] ?? '')?.[1] ?? null;
+/** What a plan's handoff block says: the session it names, null where none can be read; null for a plan without one. */
+export function handoffOf(content: string): { session: string | null } | null {
+  const start = content.indexOf(START), end = start === -1 ? -1 : content.indexOf(END, start);
+  return end === -1 ? null : { session: SOURCE_SESSION.exec(content.slice(start + START.length, end))?.[1] ?? null };
+}

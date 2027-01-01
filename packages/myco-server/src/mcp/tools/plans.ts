@@ -74,7 +74,9 @@ export async function handlePlanReceive(input: ToolInput, { receive }: ToolChang
   if (sessionId === undefined) return failure('session_id is required for op: receive');
   const received = await receive(id, sessionId);
   if (received === 'no_session') return failure(`Not received: session_id names no session this machine captured in this project. Next call: ${PLAN_BODY_CALL} to read the plan without receiving it.`);
-  return received === null ? failure('Plan not found') : { ...inFull(received.row, received.content), handed_over_by: received.from };
+  if (received === null) return failure('Plan not found');
+  return { ...inFull(received.row, received.content), handed_over_by: received.from,
+    ...(received.handsOver && received.from === null ? { not_linked: 'The handoff names no session that saved this plan itself, so no link is kept. The work can go on.' } : {}) };
 }
 
 export async function handlePlans(input: ToolInput, { db, key, content }: Pick<ToolReader, 'db' | 'key' | 'content'>): Promise<unknown> {

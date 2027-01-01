@@ -155,8 +155,8 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 8947,
-      "digest": "sha256:f951a9c22e21dd79e627930e22e4e01642938b830cc3488c9c741b310a9d433a",
+      "size": 9178,
+      "digest": "sha256:42651fb6812c61cbe7fba341efb709949a3a945640450d69f129cd44e37f8f6e",
       "lines": [
         "# The Myco tool surface",
         "",
@@ -215,7 +215,9 @@ export const CONNECTED_SKILL = {
         "",
         "## myco_plans",
         "",
-        "`list` (default), `get`, `save`. Retain an unused plan as `abandoned`.",
+        "`list` (default), `get`, `save`, `receive`. Retain an unused plan as `abandoned`.",
+        "",
+        "`receive` takes over a plan that carries a handoff: with `id`, `project` and the current `session_id`, it answers the plan as `get` does and keeps that this session was given the work, so both sessions show each other.",
         "",
         "`save` requires `project` and the current `session_id`. Create with content and exactly one of `source_path` (file-backed) or `plan_key` (non-file-backed); update by `id` to preserve identity. Content is optional on update: omitting it makes the call a status-only transition. Status runs `active` (written, not started) → `in_progress` (being worked) → `completed` or `abandoned`.",
         "",

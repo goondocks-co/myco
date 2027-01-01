@@ -15,7 +15,7 @@ export interface HandedWork { projectId: string; sessionId: string; source: stri
 
 const handed = write<[project: string, session: string, source: string, exchange: string, from: string, at: number]>({ name: 'lineage.handedWork', sql:
   `INSERT INTO session_evidence(project_id,session_id,kind,source,exchange,other_session,at)
-    SELECT s.project_id,s.session_id,'handed_work',?3,?4,?5,?6 FROM sessions s
+    SELECT s.project_id,s.session_id,'took_work',?3,?4,?5,?6 FROM sessions s
       WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')} AND s.session_id<>?5
     ON CONFLICT DO NOTHING` });
 

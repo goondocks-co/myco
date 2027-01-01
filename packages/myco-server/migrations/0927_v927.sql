@@ -2,9 +2,9 @@
 
 CREATE TABLE IF NOT EXISTS session_evidence (
       project_id TEXT NOT NULL CHECK (project_id NOT GLOB '*[^A-Za-z0-9._-]*' AND length(project_id) BETWEEN 1 AND 64 AND project_id NOT IN ('.', '..')) REFERENCES projects(project_id),
-      session_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('handed_work')), source TEXT NOT NULL,
+      session_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('gave_work','took_work')), source TEXT NOT NULL,
       exchange TEXT NOT NULL CHECK (length(exchange) BETWEEN 1 AND 192),
-      other_session TEXT NOT NULL CHECK (length(other_session) BETWEEN 1 AND 384), at INTEGER NOT NULL,
+      other_session TEXT NOT NULL CHECK (length(other_session) <= 384), at INTEGER NOT NULL,
       PRIMARY KEY (project_id,session_id,kind,source,exchange,other_session)) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_session_evidence_other ON session_evidence(other_session,project_id,session_id);

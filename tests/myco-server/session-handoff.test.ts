@@ -3,18 +3,20 @@ import { describe, expect, it } from 'bun:test';
 import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import worker from '@myco-server-worker/index.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { handoffOf } from '@myco-server-worker/core/lineage/handoff.js';
+import { keepHandedWork } from '@myco-server-worker/db/lineage/evidence.js';
 import { enterProjects } from './helpers/projects.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 
-const handing = (from: string) => `# Publish the price field
+const handing = (from: string, line = `- **Source session:** \`${from}\``) => `# Publish the price field
 
 <!-- myco-handoff:start -->
 ## Handoff
 - **Generated:** 2026-01-01T10:00:00Z
-- **Source session:** \`${from}\`
+${line}
 
 ### Digest
 Publish it.
@@ -57,6 +59,9 @@ describe('a handoff received', () => {
     expect([from, answered]).toEqual(['lead', await call(taker.token, 'myco_plans', { op: 'get', id: handed })]);
     await receive(handed);
     expect((await receive(bare)).handed_over_by).toBeNull();
+    // A plan that names a session which never saved it proves nothing of that session.
+    const claimed = await plan('other', 'claimed', 'Claimed', handing('lead'));
+    expect(await receive(claimed)).toMatchObject({ handed_over_by: null, not_linked: expect.any(String), title: 'Claimed' });
     // Another machine's session takes nothing over, and neither does the one that prepared it.
     expect(await receive(handed, 'other')).toMatchObject({ ok: false });
     await call(giver.token, 'myco_plans', { op: 'receive', id: handed, session_id: 'lead' });
@@ -66,25 +71,37 @@ describe('a handoff received', () => {
       [['proj_1', 'worker', 'gave Publish the price field through myco']], [['proj_1', 'lead', 'got Publish the price field through myco']], []]);
     expect(await call(taker.token, 'myco_sessions', { op: 'get', id: 'lead', collection: 'family' })).toEqual(lead);
 
-    // A session handed work twice stands once, with both, newest first.
-    await receive(await plan('lead', 'stock', 'Check the stock', handing('lead')));
-    expect(met(await family('worker'))?.map((row) => [row[1], row.slice(2).sort()])).toEqual([['lead', ['got Check the stock through myco', 'got Publish the price field through myco']]]);
+    // A session handed work twice stands once, with all of it.
+    await receive(await plan('lead', 'stock', 'Check the stock', handing('lead', '* **Source session**: lead (claude-code)')));
+    // So does one who changed a plan that another session made.
+    const shared = await plan('other', 'shared', 'Shared', '# Shared');
+    await call(giver.token, 'myco_plans', { op: 'save', id: shared, session_id: 'lead', content: handing('lead') });
+    expect((await receive(shared)).handed_over_by).toBe('lead');
+    expect(met(await family('worker'))?.map((row) => [row[1], row.slice(2).sort()])).toEqual([['lead', ['got Check the stock through myco', 'got Publish the price field through myco', 'got Shared through myco']]]);
 
     expect((await tombstoneSession({ db }, { projectId: 'proj_1' }, 'lead', 'owner', now)).applied).toBe(true);
     expect(met(await family('worker'))).toEqual([]);
   });
 
   it('names a session of another Project to whoever reads both, and is silent to anybody else', async () => {
-    const { giver, taker, start, call, plan, family, met, db, sqlite } = await rig();
+    const { giver, taker, start, call, plan, family, met, db, sqlite, now } = await rig();
     sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_2'");
     await enterProjects(db, 'mem_machine_2', 'proj_1');
     await start(giver.token, 'lead', 'proj_2');
     await start(giver.token, 'keeper');
     await start(taker.token, 'worker');
-    await call(taker.token, 'myco_plans', { op: 'receive', id: await plan('keeper', 'price', 'Publish the price field', handing('lead')), session_id: 'worker' });
+    const key = await plan('keeper', 'price', 'Publish the price field', '# Price');
+    await keepHandedWork(db, { projectId: 'proj_1', sessionId: 'worker', source: 'myco', exchange: key, from: 'lead', at: now });
     expect([met(await family('worker')), met(await family('lead', 'proj_2'))]).toEqual([
       [['proj_2', 'lead', 'got Publish the price field through myco']], [['proj_1', 'worker', 'gave Publish the price field through myco']]]);
     const seen = await call(taker.token, 'myco_sessions', { op: 'get', id: 'worker', collection: 'family' });
     expect([seen.workedWith, JSON.stringify(seen).includes('proj_2')]).toEqual([{ rows: [], more: false }, false]);
+  });
+
+  it('reads a plan of any length and shape in time with its length', () => {
+    const start = '<!-- myco-handoff:start -->', end = '<!-- myco-handoff:end -->';
+    const began = performance.now();
+    for (const text of [start.repeat(80_000), start + '\n'.repeat(2_000_000) + end, `${start}\n- **Source session:**${' '.repeat(2_000_000)}${end}`, `${start}\n- ${'*'.repeat(2_000_000)}${end}`]) expect(handoffOf(text)?.session ?? null).toBeNull();
+    expect(performance.now() - began).toBeLessThan(5_000);
   });
 });
