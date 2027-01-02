@@ -49,7 +49,7 @@ Work waits when no runner can take it. If a repository task is waiting, its runn
 | Work | When |
 |---|---|
 | Titles | After a session's first turn, or ten minutes into a long one. The title is brought up to date when the session ends or goes quiet, and every four hours while it runs. A runner must be available. |
-| Learning | Checked hourly for unread prompts in completed sessions, while **Work without being asked** is on. |
+| Learning | After a session ends or has been quiet for a while, and about every eight hours while one keeps working. **Work without being asked** must be on. |
 | Learning from the code | When someone starts it. |
 | Code map | When someone starts it, or on its schedule when the project’s **Code map** switch and **Work without being asked** are on; the default interval is six hours. |
 
@@ -70,7 +70,7 @@ Under **Myco’s work**, **Run a task** offers:
 - **Learn from the code**
 - **Curate stale plans**
 
-**Learn from sessions** takes the newest session of the last 7 days that has something left to learn from, once it has been quiet for a while. If its turns have no summaries yet, Myco writes them first, even while **Work without being asked** is off.
+**Learn from sessions** takes the newest session of the last 7 days that has something left to learn from, once it has ended, been quiet for a while or kept working for about eight hours. If its turns have no summaries yet, Myco writes them first, even while **Work without being asked** is off.
 
 Any member can start these tasks without enabling the schedule. The project switch, repository requirements and runner still apply. By default a member who is not an administrator can start each task four times in a rolling day, across all projects. Administrators have no member daily limit. The dashboard says when that limit is reached.
 

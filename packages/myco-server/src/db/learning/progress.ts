@@ -1,6 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, write, type Bound } from '../index.js';
 import { notTombstonedSql } from '../session-read-model.js';
+import { turnsSummarizedSql, waitingSinceSql } from './deadline.js';
 
 /**
  * A session's derived progress: its eligibility, its bounded retry and whether it has finished with nothing to learn.
@@ -8,11 +9,15 @@ import { notTombstonedSql } from '../session-read-model.js';
  * The session's card counts are maintained by triggers, so this statement reads its own row and recounts no card; only
  * a session about to finish reads a card, to prove a carded one is newer than its last completion. It
  * runs after any card change in the same commit: `eligible_at` follows the counts and a session with cards written after
- * its last completion, none pending and none uncovered, records a completion with reason `no_signal`.
+ * its last completion, none pending and none uncovered, records a completion with reason `no_signal`. `eligibleSql`
+ * and `waitingSinceSql` decide what a session still at work owes.
  */
 const finished = `(aged_out_at IS NULL AND init_state='ready' AND pending_cards=0 AND due_cards=0 AND last_carded_at IS NOT NULL AND last_carded_at>COALESCE(last_completed_at,-1)
     AND EXISTS(SELECT 1 FROM turn_cards c WHERE c.project_id=learning_sessions.project_id AND c.session_id=learning_sessions.session_id AND c.state='carded' AND c.carded_at>COALESCE(learning_sessions.last_completed_at,-1)))`;
-export const settledLearningSql = (now: string) => `eligible_at=CASE WHEN aged_out_at IS NULL AND init_state='ready' AND skipped_by_owner=0 AND pending_cards=0 AND due_cards>0 THEN COALESCE(eligible_at,${now}) ELSE NULL END,
+export const eligibleSql = (now: string, mayPass?: string) => `CASE WHEN aged_out_at IS NULL AND init_state='ready' AND skipped_by_owner=0 AND due_cards>0 AND ${turnsSummarizedSql(now, mayPass)} THEN COALESCE(eligible_at,${now}) ELSE NULL END`;
+/** `more` is given by a completed slice: whether the session holds cards that slice left for the next. */
+export const settledLearningSql = (now: string, more?: string) => `eligible_at=${eligibleSql(now, more)},
+    waiting_since=${waitingSinceSql(now, more === undefined ? undefined : `NOT ${more}`)},
     learned_seq=CASE WHEN ${finished} THEN max_seq ELSE learned_seq END,
     last_completed_reason=CASE WHEN ${finished} THEN CASE WHEN last_completed_at=${now} AND last_completed_reason='completed' THEN 'completed' ELSE 'no_signal' END ELSE last_completed_reason END,
     last_completed_at=CASE WHEN ${finished} THEN ${now} ELSE last_completed_at END`;
@@ -28,13 +33,13 @@ const SURVIVING = `(SELECT COUNT(*) FROM json_each(?6) j CROSS JOIN turn_cards c
     AND c.input_hash=json_extract(j.value,'$.inputHash') WHERE c.project_id=?2 AND c.session_id=?3 AND c.state='carded')`;
 const LANDED = 'EXISTS(SELECT 1 FROM learning_sessions l WHERE l.project_id=?2 AND l.session_id=?3 AND l.revision=?4 AND l.last_completed_run=?5)';
 
-const completionProgress = write<[now: number, project: string, session: string, landedRevision: number, run: string, assigned: string]>({
-  name: 'learningProgress.completed', sql: `UPDATE learning_sessions SET aged_out_at=CASE WHEN pending_cards=0 AND due_cards=0 THEN NULL ELSE aged_out_at END,${settledLearningSql('?1')}
+const completionProgress = write<[now: number, project: string, session: string, landedRevision: number, run: string, assigned: string, more: number]>({
+  name: 'learningProgress.completed', sql: `UPDATE learning_sessions SET aged_out_at=CASE WHEN pending_cards=0 AND due_cards=0 THEN NULL ELSE aged_out_at END,${settledLearningSql('?1', '?7')}
     WHERE project_id=?2 AND session_id=?3 AND ${LANDED} AND ${SURVIVING}>0` });
 
 /** Completion's progress holds only for the revision this run landed, and only when the slice covered a card. */
-export const completionProgressStatement = (project: string, session: string, now: number, landedRevision: number, run: string, assigned: string): Bound =>
-  completionProgress.bind(now, project, session, landedRevision, run, assigned);
+export const completionProgressStatement = (project: string, session: string, now: number, landedRevision: number, run: string, assigned: string, more: boolean): Bound =>
+  completionProgress.bind(now, project, session, landedRevision, run, assigned, more ? 1 : 0);
 
 const insertSession = write<[project: string, session: string]>({
   name: 'learningProgress.insert', sql: `INSERT OR IGNORE INTO learning_sessions (project_id,session_id,init_state,source_activity_at)

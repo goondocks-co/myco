@@ -124,7 +124,7 @@ export async function completeLearning(
       coverCardsStatement(projectId, sessionId, assigned, landedRevision, runId),
       ...cards.flatMap(card => card.promptIds.map(promptId => ackRecordStatement({ ackId: crypto.randomUUID(), run: runId, now, project: projectId,
         served: servedIds.get(promptId)!, session: sessionId, landedRevision, turn: card.turnKey, inputHash: hashes.get(card.turnKey)! }))),
-      completionProgressStatement(projectId, sessionId, now, landedRevision, runId, assigned),
+      completionProgressStatement(projectId, sessionId, now, landedRevision, runId, assigned, assignment.more),
     ]);
   const completed = result.results[0] as { covered: number } | undefined;
   return { completed: completed !== undefined, covered: completed?.covered ?? 0 };

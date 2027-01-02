@@ -5,6 +5,7 @@ import type { CatchupFamily } from '../projections/family.js';
 import { readyLearningProject } from './project-ready.js';
 import { capabilityOnSql, learningEnabledSql } from '../settings/admission.js';
 import { manualCardSessionsSql } from './manual.js';
+import { eligibleSql } from './progress.js';
 
 const PAGE_KEYS = jsonKeys(['project_id', 'session_id']);
 const COUNT_PAGE = 25;
@@ -26,7 +27,7 @@ const reconcile = write<[keys: string]>({ name: 'learningCounts.page', sql: `WIT
   WHERE (project_id,session_id) IN (SELECT project_id,session_id FROM keys)` });
 
 const settleProgress = write<[keys: string, now: number]>({ name: 'learningCounts.progress', sql: `WITH keys AS (${PAGE_KEYS}) UPDATE learning_sessions SET
-    eligible_at=CASE WHEN aged_out_at IS NULL AND init_state='ready' AND skipped_by_owner=0 AND pending_cards=0 AND due_cards>0 THEN COALESCE(eligible_at,?2) ELSE NULL END
+    eligible_at=${eligibleSql('?2')}
   WHERE (project_id,session_id) IN (SELECT project_id,session_id FROM keys)` });
 
 export const LEARNING_COUNT_CATCHUP = {

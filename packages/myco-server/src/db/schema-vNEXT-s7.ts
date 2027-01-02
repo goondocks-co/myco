@@ -15,9 +15,9 @@ const LEAF_MINUTES = `COALESCE((SELECT CASE WHEN json_valid(value) THEN CASE
   THEN json_extract(value,'$') END END FROM deployment_settings WHERE leaf = '${LEAF}'),120)`;
 
 /** The minutes a new row runs on: the generation being built, which stamps the row so the walk has nothing to do for it. */
-const PENDING_MINUTES = `COALESCE((SELECT minutes FROM learning_quiet_policy WHERE id=1),${LEAF_MINUTES})`;
+export const PENDING_MINUTES = `COALESCE((SELECT minutes FROM learning_quiet_policy WHERE id=1),${LEAF_MINUTES})`;
 /** The minutes an existing row runs on: the pending value once the walk has reached it, and the effective one before that. */
-const ROW_MINUTES = `COALESCE((SELECT CASE WHEN learning_sessions.quiet_generation IS generation THEN minutes ELSE COALESCE(effective_minutes,minutes) END
+export const ROW_MINUTES = `COALESCE((SELECT CASE WHEN learning_sessions.quiet_generation IS generation THEN minutes ELSE COALESCE(effective_minutes,minutes) END
   FROM learning_quiet_policy WHERE id=1),${LEAF_MINUTES})`;
 
 const quietAt = (session: string, minutes: string) => `CASE WHEN ${session}.ended_at IS NOT NULL THEN 0
