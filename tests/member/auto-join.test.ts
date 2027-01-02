@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
+import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, unreportedSessions } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
@@ -904,6 +904,8 @@ describe('held capture reaches the project however the repository is connected',
     const end = () => runHook('session-end', { session_id: 'sess-none', hook_event_name: 'SessionEnd', transcript_path: unwritten, cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     await end();
     expect({ spawned, requested: requested(), held: listPending({ mycoHome, now: Date.now() }).map((p) => p.records) }).toEqual({ spawned: [], requested: [], held: [0] });
+    const left = (fs.readdirSync(mycoHome, { recursive: true }) as string[]).filter((file) => file.includes('sess-none'));
+    expect({ left, counted: unreportedSessions(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL, { memberId: `mem_${TEST_MACHINE_ID}` }) }).toEqual({ left: [], counted: 0 });
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
     await end();
     expect(rig.rows('sessions')).toBe(0);
