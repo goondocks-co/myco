@@ -78,5 +78,11 @@ it('learns from a session that never pauses every eight hours, its finished turn
     await session.turn(last + DAY);
     expect(await session.serve(last + DAY)).toEqual({ summarized: [], learned: [] });
     expect(await session.serve(last + DAY + 2 * HOUR)).toEqual({ summarized: [19], learned: [[19]] });
+
+    // A turn that itself ran past the wait is learned from as soon as it ends.
+    await session.turn(last + 3 * DAY);
+    await session.serve(last + 3 * DAY);
+    await session.turn(last + 3 * DAY + 10 * HOUR);
+    expect(await session.serve(last + 3 * DAY + 10 * HOUR)).toEqual({ summarized: [20], learned: [[20]] });
   });
 });

@@ -17,8 +17,8 @@ export const quietAtSql = (session: string, minutes: string): string => {
 
 /** What the session holds has waited so long that the turn still at work is not waited for. */
 const waited = (now: string) => `waiting_since+${LEARN_AT_WORK_MS}<=${now}`;
-/** Every finished turn has its summary; what is left without one is the turn still at work. */
-const ONLY_OPEN_TURN = 'next_model_due_at IS NULL';
+/** Every finished turn has its summary: the one turn without is the turn still at work. A turn that has just finished is a second one until it falls due. */
+const ONLY_OPEN_TURN = '(pending_cards=1 AND next_model_due_at IS NULL)';
 
 /** No turn without a summary holds learning back. `mayPass` is whether the turn still at work may be passed over. */
 export const turnsSummarizedSql = (now: string, mayPass = 'TRUE'): string =>
@@ -26,7 +26,8 @@ export const turnsSummarizedSql = (now: string, mayPass = 'TRUE'): string =>
 
 /**
  * Since when the session holds something not learned. It begins with the first turn that waits, and ends when none does.
- * It begins again once only the turn still at work is left after a full wait, or `learned` says a run took all there was.
+ * It begins again once `learned` says a run took all there was, or once what was summarized after a full wait held nothing
+ * to learn. A turn that is itself the whole wait keeps it, so it is learned from as soon as it ends.
  */
 export const waitingSinceSql = (now: string, learned = 'FALSE'): string => `CASE WHEN pending_cards=0 AND due_cards=0 THEN NULL
-    WHEN waiting_since IS NULL OR ${learned} OR (due_cards=0 AND ${ONLY_OPEN_TURN} AND ${waited(now)}) THEN ${now} ELSE waiting_since END`;
+    WHEN waiting_since IS NULL OR ${learned} OR (due_cards=0 AND ${ONLY_OPEN_TURN} AND ${waited(now)} AND last_carded_at>waiting_since) THEN ${now} ELSE waiting_since END`;
