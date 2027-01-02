@@ -169,7 +169,7 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
       ...(runtimeServed ? [] : [`Only for projects with session material in the last ${count(leaves.activeWindowDays, 'day')}.`,
         ...(schedule.runWhenCold === true ? [] : [`Waits if the project has been quiet for more than ${count(leaves.coldThresholdDays, 'day')}.`])]),
     ];
-    if (task === TITLING_TASK) triggers.push('After a session ends and its material is ready.', 'When a person asks for a fresh session title.', ...scheduleWords(scheduleFor(task, TITLING_BACKFILL_SCHEDULE, leaves.overrides), leaves.enabled).map((line) => `Untitled past sessions: ${line}`));
+    if (task === TITLING_TASK) triggers.push('After a session’s first turn, every four hours while the session runs, and when it ends or goes quiet.', 'When a person asks for a fresh session title.', ...scheduleWords(scheduleFor(task, TITLING_BACKFILL_SCHEDULE, leaves.overrides), leaves.enabled).map((line) => `Untitled past sessions: ${line}`));
     else if (task === CURATION_TASK) triggers.push('After learning, when several spores say much the same thing, in projects where curation is on and up to their daily limit.');
     else if (task === CARD_TASK) triggers.push('After a turn of a session finishes, while learning is on.');
     else if (startableByHand(task)) triggers.push(...(task === EXTRACTION_TASK ? ['After a session’s turns are summarized, while learning is on.'] : []), 'When a person chooses Run a task.');

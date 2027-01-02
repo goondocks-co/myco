@@ -109,7 +109,7 @@ const REFUSAL_OUTCOME: Readonly<Record<DispatchRefusal, TitlingOutcome>> = {
 };
 
 /**
- * Titles one session: at its end or once it has gone quiet past `idleBefore` (`claim`, the default; a first attempt unless
+ * Titles one session: while it works, at its end or once quiet past `idleBefore` (`claim`, the default; a first attempt unless
  * `retry` admits one that ended untitled), on an owner's ask (`owner`), or as the renewal of the title of a session still open
  * (`refresh`).
  * Checks that the session's document is published and holds a user prompt,
@@ -330,7 +330,7 @@ function reportWait(db: RelationalStore, wait: BackfillWait | null, detail: Reco
 }
 
 /**
- * Titles ended or quiet sessions and refreshes titles behind their last published turn. The existing queue, capture
+ * Titles sessions that have finished a turn, ended or gone quiet, and refreshes titles behind their last published turn. The existing queue, capture
  * cohorts, runner ceilings, fresh reserve and provider rate limit admit bounded pages; a successful write records its coverage.
  */
 export async function backfillTitles(env: ServerEnv, now: number, state: PowerState): Promise<number> {

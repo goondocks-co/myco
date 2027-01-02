@@ -121,7 +121,7 @@ const titling: SettingPolicy = {
   leaves: ['agent.titling_idle_close_minutes'],
   async resolve(env) {
     const minutes = await titlingIdleCloseMinutes(env);
-    return { 'agent.titling_idle_close_minutes': { effective: minutes, meanwhile: `A session quiet for ${count(minutes, 'minute')} is titled` } };
+    return { 'agent.titling_idle_close_minutes': { effective: minutes, meanwhile: `A session quiet for ${count(minutes, 'minute')} counts as finished` } };
   },
 };
 

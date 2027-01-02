@@ -48,6 +48,8 @@ export const SESSION_END_SETTLE_MS = 35_000;
 export const TURN_MYCO_ACTIVITY_LIMIT = 16;
 /** Titling: how long a session still open must have sent nothing before it counts as ended for titling, when `agent.titling_idle_close_minutes` holds no value. */
 export const TITLING_IDLE_CLOSE_MINUTES_DEFAULT = 120;
+/** Titling: how long a session still in its first turn runs before it gets a first title from what it holds so far. */
+export const TITLING_FIRST_TURN_MS = 600_000;
 /** Titling: a session whose latest activity or end falls inside this window is fresh work, ahead of older backlog. */
 export const TITLING_FRESH_WINDOW_MS = 86_400_000;
 /** Titling: the fraction of the daily ceiling kept for fresh sessions is one over this number, rounded down; older backlog may use the rest. */

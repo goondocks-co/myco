@@ -1,5 +1,5 @@
 import { titleBehindSql, titleAttemptedSql } from './title-coverage.js';
-import { TITLING_MAX_ATTEMPTS, SESSION_END_SETTLE_MS } from '../../constants.js';
+import { TITLING_FIRST_TURN_MS, TITLING_MAX_ATTEMPTS, SESSION_END_SETTLE_MS } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { RUN_OVERRUN_MARGIN_MS } from '../../core/run-deadline.js';
 import { jsonKeys } from '../ddl.js';
@@ -38,6 +38,16 @@ export const TITLING_REFRESH_RETRY_MS = 4 * 3_600_000;
 
 type ModeName = 'claim' | 'refresh';
 
+/**
+ * Whether a session still at work may be titled now, however little it pauses: a first title once its first turn has ended
+ * or run for a while, and a standing title that has fallen behind once it is this old. Any other waits until the session
+ * ends or goes quiet.
+ */
+export const runningTitleDueSql = (alias: string, now: string) => ({
+  claim: `(${alias}.last_turn_end_at IS NOT NULL OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS})`,
+  refresh: `${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS}`,
+}) satisfies Record<ModeName, string>;
+
 const recheckAfter = (now: string, checks: string) => `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(${checks},4))`;
 
 const IMPORTED_SESSION = `(EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id=s.project_id AND t.session_id=s.session_id)
@@ -53,7 +63,7 @@ const WORK_GONE = `(s.session_id IS NULL OR NOT ${notTombstonedSql('s')} OR CASE
 /** What a row is waiting for, in the order that decides it: gone, then each condition a session must meet before it is ready. */
 const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN 'gone'
   WHEN NOT ${projectAcceptsWorkSql('k.project_id')} THEN 'archived' WHEN k.mode='claim' THEN CASE
-    WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} THEN 'quiet'
+    WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} AND NOT (${runningTitleDueSql('s', now).claim}) THEN 'quiet'
     WHEN ${REQUEST_PENDING} AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN NOT ${MATERIAL_HELD} THEN 'material'
     WHEN NOT ${sessionMaterialReadySql('s')} THEN 'pending'
@@ -61,8 +71,8 @@ const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN
     WHEN s.titled_at IS NOT NULL AND ${titleRunInFlightSql('s')} THEN 'inflight'
     ELSE 'ready' END
   ELSE CASE
-    WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} THEN 'quiet'
-    WHEN s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
+    WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} AND NOT (${runningTitleDueSql('s', now).refresh}) THEN 'quiet'
+    WHEN s.ended_at IS NOT NULL AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN ${titleAttemptedSql('s', 'd')} AND s.titled_at>=${now}-${TITLING_REFRESH_RETRY_MS} THEN 'retry'
     WHEN NOT ${sessionMaterialReadySql('s')} THEN 'pending'
     WHEN ${titleRunInFlightSql('s')} THEN 'inflight'
@@ -99,8 +109,16 @@ const upsertSql = (keys: string, now: string, idleBefore: string) => `INSERT INT
 
 const dueArm = (wait: 'timer' | 'quiet', bound: string, page: string, order: string) => `SELECT * FROM (SELECT project_id,session_id,mode FROM session_title_work INDEXED BY idx_session_title_work_due
     WHERE ready=0 AND waits='${wait}' AND due_at<=${bound} ORDER BY ${order} LIMIT ${page})`;
-/** The rows due now: a timer's deadline has passed, or a quiet session's last receipt is at or before the idle bound. Slots: now, idle bound, page. */
-const DUE_KEYS = `${dueArm('timer', '?1', '?3', 'due_at,project_id,session_id,mode')} UNION ALL ${dueArm('quiet', '?2', '?3', 'due_at DESC,project_id DESC,session_id DESC,mode DESC')}`;
+/** Rows waiting for quiet whose session is still at work and may be titled now. It reads the sessions at work, no others. */
+const runningArm = (now: string, idleBefore: string, page: string) => {
+  const due = runningTitleDueSql('s', now);
+  return `SELECT * FROM (SELECT w.project_id,w.session_id,w.mode FROM session_title_work w INDEXED BY idx_session_title_work_due
+    JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.session_id
+    WHERE w.ready=0 AND w.waits='quiet' AND w.due_at>${idleBefore} AND CASE w.mode WHEN 'claim' THEN ${due.claim} ELSE ${due.refresh} END
+    ORDER BY w.due_at,w.project_id,w.session_id,w.mode LIMIT ${page})`;
+};
+/** The rows due now: a timer's deadline has passed, a quiet session's last receipt is at or before the idle bound, or one at work may be titled. Slots: now, idle bound, page. */
+const DUE_KEYS = `${runningArm('?1', '?2', '?3')} UNION ALL ${dueArm('timer', '?1', '?3', 'due_at,project_id,session_id,mode')} UNION ALL ${dueArm('quiet', '?2', '?3', 'due_at DESC,project_id DESC,session_id DESC,mode DESC')}`;
 
 const dropDue = write<[now: number, idleBefore: number, page: number]>({ name: 'titleWork.dropDue', sql: dropSql(DUE_KEYS) });
 const promoteDue = write<[now: number, idleBefore: number, page: number]>({ name: 'titleWork.promoteDue', sql: upsertSql(DUE_KEYS, '?1', '?2') });

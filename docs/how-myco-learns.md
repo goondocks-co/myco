@@ -48,7 +48,7 @@ Work waits when no runner can take it. If a repository task is waiting, its runn
 
 | Work | When |
 |---|---|
-| Titles | After a session ends, or once an unfinished session has been quiet long enough. A runner must be available. |
+| Titles | After a session's first turn, or ten minutes into a long one. The title is brought up to date when the session ends or goes quiet, and every four hours while it runs. A runner must be available. |
 | Learning | Checked hourly for unread prompts in completed sessions, while **Work without being asked** is on. |
 | Learning from the code | When someone starts it. |
 | Code map | When someone starts it, or on its schedule when the project’s **Code map** switch and **Work without being asked** are on; the default interval is six hours. |

@@ -103,11 +103,11 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     section: 'advanced',
     fold: 'pace',
     label: 'When things happen',
-    note: 'Which projects count as active, when a quiet session gets its title, and how often release tracking checks what has shipped.',
+    note: 'Which projects count as active, when a quiet session counts as finished, and how often release tracking checks what has shipped.',
     leaves: [
       { leaf: 'agent.scheduled_tasks_active_window_days', label: 'Treat a project as active for', kind: 'number', min: 0, max: 365, unit: 'days', note: 'Counted from its last session. After that Myco starts no scheduled work for the project until a new session arrives.' },
       { leaf: 'agent.cold_project_threshold_days', label: 'Treat a project as quiet after', kind: 'number', min: 0, max: 365, unit: 'days', note: 'Scheduled work also stops this long after the last session, unless a task is set to run anyway. It matters only when it is shorter than the time above.' },
-      { leaf: 'agent.titling_idle_close_minutes', label: 'Title a session once it has been quiet for', kind: 'number', min: 5, max: 10080, unit: 'minutes', note: 'A session that never reports an end, such as a closed terminal pane, is titled once it has been quiet this long. The session itself stays open.' },
+      { leaf: 'agent.titling_idle_close_minutes', label: 'Treat a session as finished after', kind: 'number', min: 5, max: 10080, unit: 'minutes', note: 'A session that never reports an end, such as a closed terminal pane, counts as finished once it has been quiet this long. Myco then brings its title up to date and learns from it. The session itself stays open.' },
       { leaf: 'release_provenance.reconcile_interval_minutes', label: 'Check what has shipped every', kind: 'number', min: 1, max: 1440, unit: 'minutes', note: 'How often each project with release tracking on is checked against its release tags.' },
     ],
   },

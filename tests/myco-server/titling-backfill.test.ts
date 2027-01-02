@@ -250,12 +250,20 @@ describe('sessions that never end', () => {
   }
   const endedAt = (r: ReturnType<typeof rig>, id: string) => (r.sqlite.query(`SELECT ended_at FROM sessions WHERE session_id = ?`).get(id) as { ended_at: number | null }).ended_at;
 
-  it('titles an open session once it has been quiet past the idle bound, and leaves its ended_at alone', async () => {
+  it('titles an open session once its first turn has ended or it is quiet past the idle bound, and leaves its ended_at alone', async () => {
     const r = rig();
+    open(r, 'at-work', { quietFor: 0 });
+    r.sqlite.run(`UPDATE sessions SET last_turn_end_at = ? WHERE session_id = 'at-work'`, [NOW - 60_000]);
     open(r, 'pane-removed', { quietFor: 3 * HOUR });
     open(r, 'just-working', { quietFor: HOUR });
-    expect(await backfillTitles(r.env, NOW, 'idle')).toBe(1);
-    expect(r.runs().map((run) => [run.sessionId, run.mode, run.actor])).toEqual([['pane-removed', 'claim', TITLING_BACKFILL_ACTOR]]);
+    r.sqlite.run(`UPDATE sessions SET first_received_at = ? WHERE session_id = 'just-working'`, [NOW - 60_000]);
+    for (const [id, age] of [['titled-long-ago', 5 * HOUR], ['titled-lately', HOUR]] as const) {
+      open(r, id, { quietFor: 0, title: 'Standing', titledAt: NOW - age });
+      r.sqlite.run(`UPDATE session_documents SET title_tracking = 1, open_turn_key = 'turn_2' WHERE session_id = ?`, [id]);
+    }
+    expect(await backfillTitles(r.env, NOW, 'idle')).toBe(3);
+    expect(r.runs().map((run) => [run.sessionId, run.mode, run.actor]).sort()).toEqual([
+      ['at-work', 'claim', TITLING_BACKFILL_ACTOR], ['pane-removed', 'claim', TITLING_BACKFILL_ACTOR], ['titled-long-ago', 'refresh', TITLING_BACKFILL_ACTOR]]);
     expect(r.titledAt('pane-removed')).toBe(NOW);
     expect(endedAt(r, 'pane-removed')).toBeNull();
     expect(r.titledAt('just-working')).toBeNull();
