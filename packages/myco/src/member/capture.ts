@@ -383,7 +383,8 @@ export async function runMemberHook(
           }
         }
       } finally {
-        joinSteps();
+        // What a hook left out is no work in its repository, so it asks for no connection.
+        if (!outcome.ignored) joinSteps();
       }
       if (claimed?.response !== undefined) response = hold !== null && hold.notice !== null ? withNotice(hold.notice, claimed.response) : claimed.response;
 

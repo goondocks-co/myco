@@ -52,6 +52,12 @@ function sizeOf(packed: string): number {
 export const conversationStat = (file: string): fs.Stats =>
   either(file, (plain) => fs.statSync(plain), (packed) => Object.assign(fs.statSync(packed), { size: sizeOf(packed) }));
 
+/** Whether a conversation file was ever written, compressed since or not. One that cannot be looked at counts as written. */
+export function conversationExists(file: string): boolean {
+  try { conversationStat(file); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+}
+
 /** At most `length` bytes of a conversation file from `offset`. */
 export const conversationSlice = (file: string, offset: number, length: number): Buffer =>
   either(file, (plain) => slice(plain, offset, length), (packed) => unpacked(packed).subarray(offset, offset + length));

@@ -140,7 +140,7 @@ export function autoJoinHold(opts: {
   // A new session lets the helper learn about a dashboard connection before the retry is due: at its start, or at the
   // first hook of an agent that announces none.
   const checkConnection = (opts.hookName === 'session-start' || !runsHook(opts.agent, 'session-start')) && !sessionMetUnconnected(rootKey, opts.sessionId, opts.mycoHome, serverUrl) && canConnectOnDashboard(state);
-  recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl, membership);
+  opts.later(() => recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl, membership));
   if (standing === 'due' || (standing === 'waiting' && checkConnection)) {
     opts.later(() => requestJoin(opts.root, rootKey, serverUrl, opts.mycoHome, opts.now));
     opts.later(join);
