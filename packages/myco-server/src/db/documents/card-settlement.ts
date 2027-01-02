@@ -56,8 +56,6 @@ const modelDue = write<[now: number, records: string, inputChars: number, rawCha
   name: 'cardSettlement.modelDue', sql: `UPDATE turn_cards SET due_at=?1,settle_at=NULL,records=?2,input_chars=?3,raw_chars=?4
     WHERE project_id=?5 AND session_id=?6 AND turn_key=?7 AND state='pending' AND changes=?8 AND settle_at=?9 RETURNING turn_key` });
 
-/** A settled turn a model must card: due now, with the material its card is built from. False when the card moved first. */
-export async function markCardModelDue(db: RelationalStore, card: ObservedCard, material: { records: string; inputChars: number; rawChars: number }, now: number): Promise<boolean> {
-  return (await first(db, modelDue.bind(now, material.records, material.inputChars, material.rawChars,
-    card.projectId, card.sessionId, card.turnKey, card.changes, card.settleAt))) !== null;
-}
+/** A settled turn a model must card: due now, with the material its card is built from. It answers no row when the card moved first. */
+export const modelDueStatement = (card: ObservedCard, material: { records: string; inputChars: number; rawChars: number }, now: number) =>
+  modelDue.bind(now, material.records, material.inputChars, material.rawChars, card.projectId, card.sessionId, card.turnKey, card.changes, card.settleAt);

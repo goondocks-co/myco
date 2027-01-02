@@ -189,6 +189,8 @@
         "db/schema-vNEXT-plugins.ts",
         "db/schema-vNEXT-started-with-work.ts",
         "db/schema-vNEXT-learn-at-work.ts",
+        "db/schema-vNEXT-learning-wait.ts",
+        "db/schema-vNEXT-title-hold.ts",
         "db/schema-vNEXT-tool-turn-index.ts",
         "db/schema-vNEXT-tool-turns.ts",
         "db/schema-vNEXT-removed-projects.ts",

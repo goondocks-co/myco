@@ -121,7 +121,7 @@ const held = (kind: Release, project: string, run: string) => `EXISTS(SELECT 1 F
   AND r.provider='direct' AND r.status='${runStatus.key.running}'${kind === 'faulted' ? '' : ` AND NOT EXISTS(SELECT 1 FROM agent_run_events e
     WHERE e.project_id=r.project_id AND e.run_id=r.id AND e.event_type='direct_call')`})`;
 /** An uncalled attempt looks again after one recheck; a faulted one waits twice as long for each fault the session met in the last day, up to 256 rechecks. */
-const wait = (kind: Release, project: string, session: string, now: string) => kind === 'uncalled' ? `${now}+${TITLE_WORK_RECHECK_MS}`
+const heldUntil = (kind: Release, project: string, session: string, now: string) => kind === 'uncalled' ? `${now}+${TITLE_WORK_RECHECK_MS}`
   : `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(8,(SELECT COUNT(*) FROM agent_runs WHERE project_id=${project} AND ${contextValue('session_id')}=${session}
       AND provider='direct' AND status='${runStatus.key.failed}' AND error_code IN (${FAULT_CODES}) AND started_at>${now}-${FAULT_MEMORY_MS})))`;
 const releases = (kind: Release) => ({
@@ -131,7 +131,7 @@ const releases = (kind: Release) => ({
   restore: write<[project: string, session: string, stamp: number, previous: number | null, run: string], never>({ name: `sessionTitle.restore.${kind}`, sql: `
     UPDATE sessions SET titled_at=?4 WHERE project_id=?1 AND session_id=?2 AND titled_at=?3 AND ${held(kind, '?1', '?5')}` }),
   defer: write<[project: string, session: string, mode: string, run: string, now: number], never>({ name: `sessionTitle.defer.${kind}`, sql: `
-    UPDATE session_title_work SET ready=0,waits='timer',due_at=${wait(kind, '?1', '?2', '?5')},checks=checks+1
+    UPDATE session_title_work SET ready=0,waits='timer',(due_at,held_until)=(SELECT at,at FROM (SELECT ${heldUntil(kind, '?1', '?2', '?5')} AS at)),checks=checks+1
       WHERE project_id=?1 AND session_id=?2 AND (mode=?3 OR ?3='owner') AND ${held(kind, '?1', '?4')}` }),
   unmark: write<[project: string, run: string], never>({ name: `sessionTitle.unmark.${kind}`, sql: `
     UPDATE agent_runs SET attempt_counted=0 WHERE project_id=?1 AND id=?2 AND ${held(kind, '?1', '?2')}` }),
