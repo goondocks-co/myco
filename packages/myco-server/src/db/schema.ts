@@ -60,6 +60,7 @@ import { PLUGINS_STEP } from './schema-steps-plugins.js';
 import { TOOL_TURN_INDEX_STEP } from './schema-steps-tool-turn-index.js';
 import { STARTED_WITH_WORK_STEP } from './schema-steps-started-with-work.js';
 import { LEARN_AT_WORK_STEP } from './schema-steps-learn-at-work.js';
+import { LEARNING_WAIT_STEP } from './schema-steps-learning-wait.js';
 import { TOOL_TURNS_STEP } from './schema-steps-tool-turns.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
@@ -2575,6 +2576,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(TOOL_TURN_INDEX_STEP),
   stamp(STARTED_WITH_WORK_STEP),
   stamp(LEARN_AT_WORK_STEP),
+  stamp(LEARNING_WAIT_STEP),
 ];
 
 /** Every statement of every step, in application order. */
