@@ -898,6 +898,17 @@ describe('held capture reaches the project however the repository is connected',
     expect(rig.env.sqlite.query(`SELECT preview AS text FROM session_prompts WHERE session_id = 'sess-t'`).all()).toEqual([{ text: 'held prompt' }]);
   });
 
+  it('records nothing for the end of a session that never ran, and connects nothing for it', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const unwritten = path.join(path.dirname(tx('sess-other', [])), 'sess-none.jsonl');
+    const end = () => runHook('session-end', { session_id: 'sess-none', hook_event_name: 'SessionEnd', transcript_path: unwritten, cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    await end();
+    expect({ spawned, requested: requested(), held: listPending({ mycoHome, now: Date.now() }).map((p) => p.records) }).toEqual({ spawned: [], requested: [], held: [0] });
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
+    await end();
+    expect(rig.rows('sessions')).toBe(0);
+  });
+
   it.each(['a drain', 'the next hook there'])('a join that stopped after writing the connection leaves nothing stranded: %s moves and delivers it', async (by) => {
     const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
     const hook = (name: Parameters<typeof runHook>[0], event: string, file: string, more = {}) => runHook(name, { session_id: 'sess-c', hook_event_name: event, transcript_path: transcript(root, file), cwd: root, ...more }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
