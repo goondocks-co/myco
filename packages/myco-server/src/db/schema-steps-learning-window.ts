@@ -2,7 +2,6 @@ import { LEARNING_WINDOW_SESSION_REBUILD, LEARNING_WINDOW_RETAINED_OBJECTS } fro
 import { PROJECT_ID_GRAMMAR } from './project-id.js';
 import { IN_FLIGHT_RUN_STATUSES } from './run-statuses.js';
 import { MANUAL_LEARNING_INDEX_SQL } from './learning/manual.js';
-import { settledLearningSql } from './learning/progress.js';
 import { changing, reaching, retiring, type SchemaStep } from './schema-step.js';
 import { NEXT_LEARNING_WINDOW } from './schema-vNEXT-learning-window.js';
 import { LEARNING_WINDOW_MS } from './runs/learning-policy.js';
@@ -27,6 +26,13 @@ const readyDelta = (column: string, row: string, sign: number) => `INSERT INTO l
   SELECT ${row}.${column},${row}.project_id,${sign} WHERE ${row}.${column} IS NOT NULL AND OLD.${column} IS NOT NEW.${column}
   ON CONFLICT(stage,project_id) DO UPDATE SET ready=ready+excluded.ready`;
 const NOW = 'unixepoch()*1000';
+const FINISHED = `(aged_out_at IS NULL AND init_state='ready' AND pending_cards=0 AND due_cards=0 AND last_carded_at IS NOT NULL AND last_carded_at>COALESCE(last_completed_at,-1)
+    AND EXISTS(SELECT 1 FROM turn_cards c WHERE c.project_id=learning_sessions.project_id AND c.session_id=learning_sessions.session_id AND c.state='carded' AND c.carded_at>COALESCE(learning_sessions.last_completed_at,-1)))`;
+/** A session's progress as this step settles it. */
+const SETTLED = `eligible_at=CASE WHEN aged_out_at IS NULL AND init_state='ready' AND skipped_by_owner=0 AND pending_cards=0 AND due_cards>0 THEN COALESCE(eligible_at,${NOW}) ELSE NULL END,
+    learned_seq=CASE WHEN ${FINISHED} THEN max_seq ELSE learned_seq END,
+    last_completed_reason=CASE WHEN ${FINISHED} THEN CASE WHEN last_completed_at=${NOW} AND last_completed_reason='completed' THEN 'completed' ELSE 'no_signal' END ELSE last_completed_reason END,
+    last_completed_at=CASE WHEN ${FINISHED} THEN ${NOW} ELSE last_completed_at END`;
 
 /** The stored closure excludes unfinished sessions from automatic work while retaining their material for a named hand start. */
 export const LEARNING_WINDOW_STEPS: readonly SchemaStep[] = [{
@@ -77,7 +83,7 @@ export const LEARNING_WINDOW_STEPS: readonly SchemaStep[] = [{
     `CREATE TRIGGER IF NOT EXISTS learning_source_refreshed AFTER UPDATE OF source_activity_at ON learning_sessions
       WHEN NEW.aged_out_at IS NOT NULL AND NEW.source_activity_at>OLD.source_activity_at AND NEW.source_activity_at>${NOW}-${LEARNING_WINDOW_MS} BEGIN
       UPDATE learning_sessions SET aged_out_at=NULL WHERE project_id=NEW.project_id AND session_id=NEW.session_id;
-      UPDATE learning_sessions SET ${settledLearningSql(NOW)} WHERE project_id=NEW.project_id AND session_id=NEW.session_id; END`,
+      UPDATE learning_sessions SET ${SETTLED} WHERE project_id=NEW.project_id AND session_id=NEW.session_id; END`,
     MANUAL_LEARNING_INDEX_SQL,
     `CREATE INDEX IF NOT EXISTS idx_agent_runs_learning_subject_live ON agent_runs(task,subject,status) WHERE ${IN_FLIGHT_RUN_STATUSES}`,
     LEARNING_COUNTS_RECONCILE_SQL,
