@@ -8,7 +8,6 @@ import type { CatchupFamily } from '../projections/family.js';
 import { notTombstonedSql, titleRunInFlightSql, titleRunSql } from '../session-read-model.js';
 import { capturePendingSql, captureStoppedSql, captureUnsupportedSql } from './capture-progress.js';
 import { titleMaterialReadySql } from './material.js';
-import { TITLE_WORK_RECHECK_MS, titleHeldByFaultSql } from './title-faults.js';
 import { projectAcceptsWorkSql } from '../settings/admission.js';
 import { LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { TITLING_TASK } from '../../core/task-catalogue.js';
@@ -25,13 +24,16 @@ export const OWNER_TITLING_WINDOW_MS = TITLING_RUN_TIMEOUT_SECONDS * 1000 + RUN_
  * a condition; a promotion reads the rows now due and decides, in one statement, whether each is ready or sleeps again.
  * A pass then takes ready rows in the order they are titled, so what it reads does not grow with the sessions held.
  * Everything a promotion decides is read fresh: a trigger records only that a row should be looked at. A row waiting for
- * its first material, or whose Project is archived, sleeps with no deadline until a trigger wakes it.
+ * its first material, or whose Project is archived, sleeps with no deadline until a trigger wakes it. A failed attempt
+ * holds its row until `held_until`, which no trigger moves, so what the session does meanwhile never makes it ready sooner.
  */
 const TITLE_WORK_PROJECTION = 'session_title_work';
 const TITLE_WORK_PHASE = 'titleWork';
 
 /** Rows one promotion looks at, per kind of wait. */
 export const TITLE_WORK_PROMOTE_PAGE = 100;
+/** The first wait of a row whose material or run is not settled; doubles with each look, up to 16 of these. */
+export const TITLE_WORK_RECHECK_MS = 300_000;
 /** A refresh that failed on the same last-turn revision waits this long before it is tried again; new work admits one at once. */
 export const TITLING_REFRESH_RETRY_MS = 4 * 3_600_000;
 
@@ -40,19 +42,19 @@ type ModeName = 'claim' | 'refresh';
 /**
  * Whether a session still at work may be titled now, however little it pauses: a first title once its first turn has ended
  * and its last words have had time to arrive, or once it has run for a while, and a standing title that has fallen behind
- * once it is this old. One that failed is waited out first. Any other waits until the session ends or goes quiet.
+ * once it is this old. Any other waits until the session ends or goes quiet.
  */
 export const runningTitleDueSql = (alias: string, now: string) => ({
-  claim: `((${alias}.last_turn_end_at<=${now}-${SESSION_END_SETTLE_MS} OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS}) AND NOT ${titleHeldByFaultSql(alias, now)})`,
-  refresh: `(${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS} AND NOT ${titleHeldByFaultSql(alias, now)})`,
+  claim: `(${alias}.last_turn_end_at<=${now}-${SESSION_END_SETTLE_MS} OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS})`,
+  refresh: `${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS}`,
 }) satisfies Record<ModeName, string>;
 
-/** The wait of a row whose material or run is not settled: it doubles with each look, up to 16 rechecks. */
 const recheckAfter = (now: string, checks: string) => `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(${checks},4))`;
 
 const IMPORTED_SESSION = `(EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id=s.project_id AND t.session_id=s.session_id)
   AND NOT EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id=s.project_id AND t.session_id=s.session_id AND t.imported_at IS NULL))`;
 const REQUEST_PENDING = 's.ended_at IS NOT NULL AND s.titled_at IS NULL AND s.titling_requested_at IS NOT NULL';
+const HELD = (now: string) => `COALESCE(w.held_until,0)>${now}`;
 const MATERIAL_HELD = 'COALESCE(d.user_prompts,0)>0';
 
 /** Why a row has no work to hold: its session is gone, deleted, already titled or spent; or, for a refresh, no longer owed. */
@@ -62,7 +64,7 @@ const WORK_GONE = `(s.session_id IS NULL OR NOT ${notTombstonedSql('s')} OR CASE
 
 /** What a row is waiting for, in the order that decides it: gone, then each condition a session must meet before it is ready. */
 const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN 'gone'
-  WHEN NOT ${projectAcceptsWorkSql('k.project_id')} THEN 'archived' WHEN k.mode='claim' THEN CASE
+  WHEN NOT ${projectAcceptsWorkSql('k.project_id')} THEN 'archived' WHEN ${HELD(now)} THEN 'held' WHEN k.mode='claim' THEN CASE
     WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} AND NOT (${runningTitleDueSql('s', now).claim}) THEN 'quiet'
     WHEN ${REQUEST_PENDING} AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN NOT ${MATERIAL_HELD} THEN 'material'
@@ -95,11 +97,11 @@ const dropSql = (keys: string) => `DELETE FROM session_title_work WHERE (project
 const upsertSql = (keys: string, now: string, idleBefore: string) => `INSERT INTO session_title_work(project_id,session_id,mode,ready,waits,due_at,rank_at,cohort,checks)
   SELECT project_id,session_id,mode,why='ready',
     CASE WHEN why='quiet' THEN 'quiet' WHEN why IN ('material','archived') THEN 'material' ELSE 'timer' END,
-    CASE why WHEN 'quiet' THEN last_received_at WHEN 'material' THEN 0 WHEN 'archived' THEN 0 WHEN 'settling' THEN last_received_at+${SESSION_END_SETTLE_MS}
+    CASE why WHEN 'held' THEN held_until WHEN 'quiet' THEN last_received_at WHEN 'material' THEN 0 WHEN 'archived' THEN 0 WHEN 'settling' THEN last_received_at+${SESSION_END_SETTLE_MS}
       WHEN 'retry' THEN titled_at+CASE mode WHEN 'refresh' THEN ${TITLING_REFRESH_RETRY_MS} ELSE ${OWNER_TITLING_WINDOW_MS} END+1
       WHEN 'ready' THEN 0 ELSE ${recheckAfter(now, 'checks')} END,
     rank_at,cohort,CASE WHEN why IN ('pending','inflight','caught_up') THEN checks+1 ELSE 0 END
-  FROM (SELECT k.project_id,k.session_id,k.mode,${reason(now, idleBefore)} AS why,s.last_received_at,s.titled_at,COALESCE(w.checks,0) AS checks,
+  FROM (SELECT k.project_id,k.session_id,k.mode,${reason(now, idleBefore)} AS why,s.last_received_at,s.titled_at,w.held_until,COALESCE(w.checks,0) AS checks,
       CASE WHEN k.mode='refresh' THEN s.last_received_at WHEN ${REQUEST_PENDING} THEN s.titling_requested_at ELSE COALESCE(s.ended_at,s.last_received_at) END AS rank_at,
       CASE WHEN k.mode='refresh' THEN 'live' WHEN ${REQUEST_PENDING} THEN 'requested' WHEN s.titling_requested_at IS NULL AND ${IMPORTED_SESSION} THEN 'imported' ELSE 'live' END AS cohort
     ${SOURCES(keys)})
@@ -114,7 +116,7 @@ const runningArm = (now: string, idleBefore: string, page: string) => {
   const due = runningTitleDueSql('s', now);
   return `SELECT * FROM (SELECT w.project_id,w.session_id,w.mode FROM session_title_work w INDEXED BY idx_session_title_work_due
     JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.session_id
-    WHERE w.ready=0 AND w.waits='quiet' AND w.due_at>${idleBefore} AND CASE w.mode WHEN 'claim' THEN ${due.claim} ELSE ${due.refresh} END
+    WHERE w.ready=0 AND w.waits='quiet' AND w.due_at>${idleBefore} AND NOT ${HELD(now)} AND CASE w.mode WHEN 'claim' THEN ${due.claim} ELSE ${due.refresh} END
     ORDER BY w.due_at,w.project_id,w.session_id,w.mode LIMIT ${page})`;
 };
 /** The rows due now: a timer's deadline has passed, a quiet session's last receipt is at or before the idle bound, or one at work may be titled. Slots: now, idle bound, page. */

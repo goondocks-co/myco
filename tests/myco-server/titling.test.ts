@@ -3,7 +3,7 @@ import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { CompletionUnavailable, DIRECT_TITLE_BUDGET_MS, DIRECT_TITLE_SETTLEMENT_MS, COMPLETION_ATTEMPTS } from '@myco-server-worker/core/completion/provider.js';
-import { TITLING_MAX_ATTEMPTS } from '@myco-server-worker/constants.js';
+import { SESSION_END_SETTLE_MS, TITLING_MAX_ATTEMPTS } from '@myco-server-worker/constants.js';
 import type { CompletionProvider } from '@myco-server-worker/core/completion/provider.js';
 import { singleTurnMaterial } from '@myco-server-worker/content/single-turn-material.js';
 /**
@@ -205,17 +205,18 @@ describe('direct session titles', () => {
     h.sqlite.close();
   });
 
-  it.each([['that has ended', false], ['at work, which sends something every minute', true]])('gives back an attempt the provider failed, waits longer after each fault, and titles the session once the provider answers: one %s', async (_, atWork) => {
+  it.each([['that has ended', 'ended'], ['at work, which sends something every minute', 'working'], ['resumed every minute, which ends again each time', 'resumed']])('gives back an attempt the provider failed, waits longer after each fault, and titles the session once the provider answers: one %s', async (_, state) => {
     let down = true, calls = 0;
     const h = direct(async () => {
       calls++;
       if (down) throw new CompletionUnavailable('timeout');
       return { text: JSON.stringify(answer), usage: { input: 40, output: 10 } };
     });
-    if (atWork) h.sqlite.run('UPDATE sessions SET ended_at=NULL,first_received_at=? WHERE session_id=?', [NOW - 3_600_000, 'direct']);
+    if (state === 'working') h.sqlite.run('UPDATE sessions SET ended_at=NULL,first_received_at=? WHERE session_id=?', [NOW - 3_600_000, 'direct']);
     await h.convert();
     const tickAt = async (at: number) => {
-      if (atWork) h.sqlite.run('UPDATE sessions SET last_received_at=? WHERE session_id=?', [at, 'direct']);
+      if (state !== 'ended') h.sqlite.run('UPDATE sessions SET last_received_at=? WHERE session_id=?', [at - SESSION_END_SETTLE_MS, 'direct']);
+      if (state === 'resumed') h.sqlite.run('UPDATE sessions SET ended_at=? WHERE session_id=?', [at - SESSION_END_SETTLE_MS, 'direct']);
       await backfillTitles(h.env, at, 'active');
       await h.settle();
     };
