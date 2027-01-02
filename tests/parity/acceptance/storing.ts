@@ -9,8 +9,9 @@ import { WORKER_HEARTBEAT_MS } from '@myco-server-worker/constants.js';
 import { LAST_REQUEST_KEY } from '@myco-server-worker/core/activity.js';
 
 type Rows = Record<string, string[]>;
-/** When a key was last used, and once a minute when the Deployment was, is written whoever it asked about and whatever it was told. */
+/** When a key was last used is written whoever it asked about and whatever it was told. */
 const heard = (row: string): string => row.replace(/"last_used_at":(\d+|null)/, '"last_used_at":"<heard>"');
+/** Every row but what any request may write by being heard: a key's last use, and the time of the Deployment's last request, kept once a minute. */
 async function read(target: ParityTarget): Promise<Rows> {
   const held = await (await fetch(`${target.url}/__parity/rows`)).json() as Rows;
   return { ...held, external_grants: held.external_grants!.map(heard), schema_meta: held.schema_meta!.filter(row => !row.includes(`"${LAST_REQUEST_KEY}"`)) };
