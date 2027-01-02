@@ -22,7 +22,7 @@ import { sessionProgressStatement } from '../db/learning/progress.js';
 import { commit } from '../db/index.js';
 import { SessionDocument } from '../content/session-pages.js';
 import { documentTurn } from '../content/turn-material.js';
-import { markCardModelDue, postponeCard, takeDueCards, type ReadyCard } from '../db/documents/card-settlement.js';
+import { modelDueStatement, postponeCard, takeDueCards, type ReadyCard } from '../db/documents/card-settlement.js';
 import { PASS_CLOSING_BLOB_CALLS, PASS_CLOSING_STATEMENTS, reserveReached } from './document-batch.js';
 import { deferDocumentReadFailure } from './document-read-failures.js';
 import type { PassLimits } from './parse.js';
@@ -71,7 +71,10 @@ async function settleTurn(env: Pick<ServerEnv, 'db' | 'blobs'>, row: ReadyCard, 
   const material = turnMaterial(trimTurn(input));
   const prior = await reusableCard(db, p, s, turn.turnKey);
   const rule = prior === null && complete ? triageTurn(input) : null;
-  if (prior === null && rule === null) return await markCardModelDue(db, row, material, now) ? 'settled' : unmoved();
+  if (prior === null && rule === null) {
+    const [due] = await commit(db, modelDueStatement(row, material, now), sessionProgressStatement(p, s, now));
+    return due.results.length > 0 ? 'settled' : unmoved();
+  }
   const card = prior !== null
     ? { value: prior.fields ?? prior.card, outline: prior.headline === null || prior.marks === null ? cardOutline(prior.fields ?? prior.card) : { headline: prior.headline, marks: JSON.parse(prior.marks) as CardMarks },
       partialReason: prior.partialReason, signal: prior.signal, reason: prior.reason, sharedWith: prior.turnKey === turn.turnKey ? null : prior.turnKey, covered: prior.covered === 1, runId: null, model: null }

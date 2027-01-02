@@ -8,6 +8,7 @@ import type { CatchupFamily } from '../projections/family.js';
 import { notTombstonedSql, titleRunInFlightSql, titleRunSql } from '../session-read-model.js';
 import { capturePendingSql, captureStoppedSql, captureUnsupportedSql } from './capture-progress.js';
 import { titleMaterialReadySql } from './material.js';
+import { TITLE_WORK_RECHECK_MS, titleHeldByFaultSql } from './title-faults.js';
 import { projectAcceptsWorkSql } from '../settings/admission.js';
 import { LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { TITLING_TASK } from '../../core/task-catalogue.js';
@@ -31,8 +32,6 @@ const TITLE_WORK_PHASE = 'titleWork';
 
 /** Rows one promotion looks at, per kind of wait. */
 export const TITLE_WORK_PROMOTE_PAGE = 100;
-/** The first wait of a row whose material or run is not settled; doubles with each look, up to 16 of these. */
-export const TITLE_WORK_RECHECK_MS = 300_000;
 /** A refresh that failed on the same last-turn revision waits this long before it is tried again; new work admits one at once. */
 export const TITLING_REFRESH_RETRY_MS = 4 * 3_600_000;
 
@@ -41,13 +40,14 @@ type ModeName = 'claim' | 'refresh';
 /**
  * Whether a session still at work may be titled now, however little it pauses: a first title once its first turn has ended
  * and its last words have had time to arrive, or once it has run for a while, and a standing title that has fallen behind
- * once it is this old. Any other waits until the session ends or goes quiet.
+ * once it is this old. One that failed is waited out first. Any other waits until the session ends or goes quiet.
  */
 export const runningTitleDueSql = (alias: string, now: string) => ({
-  claim: `(${alias}.last_turn_end_at<=${now}-${SESSION_END_SETTLE_MS} OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS})`,
-  refresh: `${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS}`,
+  claim: `((${alias}.last_turn_end_at<=${now}-${SESSION_END_SETTLE_MS} OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS}) AND NOT ${titleHeldByFaultSql(alias, now)})`,
+  refresh: `(${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS} AND NOT ${titleHeldByFaultSql(alias, now)})`,
 }) satisfies Record<ModeName, string>;
 
+/** The wait of a row whose material or run is not settled: it doubles with each look, up to 16 rechecks. */
 const recheckAfter = (now: string, checks: string) => `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(${checks},4))`;
 
 const IMPORTED_SESSION = `(EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id=s.project_id AND t.session_id=s.session_id)

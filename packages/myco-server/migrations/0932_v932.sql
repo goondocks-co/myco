@@ -54,7 +54,7 @@ CREATE TRIGGER IF NOT EXISTS learning_source_refreshed AFTER UPDATE OF source_ac
       UPDATE learning_sessions SET aged_out_at=NULL WHERE project_id=NEW.project_id AND session_id=NEW.session_id;
       UPDATE learning_sessions SET eligible_at=CASE WHEN aged_out_at IS NULL AND init_state='ready' AND skipped_by_owner=0 AND due_cards>0 AND (pending_cards=0 OR (TRUE AND (pending_cards=1 AND next_model_due_at IS NULL) AND waiting_since+28800000<=unixepoch()*1000)) THEN COALESCE(eligible_at,unixepoch()*1000) ELSE NULL END,
     waiting_since=CASE WHEN pending_cards=0 AND due_cards=0 THEN NULL
-    WHEN waiting_since IS NULL OR FALSE OR (due_cards=0 AND (pending_cards=1 AND next_model_due_at IS NULL) AND waiting_since+28800000<=unixepoch()*1000 AND last_carded_at>waiting_since) THEN unixepoch()*1000 ELSE waiting_since END,
+    WHEN waiting_since IS NULL OR FALSE OR (due_cards=0 AND (pending_cards=1 AND next_model_due_at IS NULL) AND last_carded_at>waiting_since) THEN unixepoch()*1000 ELSE waiting_since END,
     learned_seq=CASE WHEN (aged_out_at IS NULL AND init_state='ready' AND pending_cards=0 AND due_cards=0 AND last_carded_at IS NOT NULL AND last_carded_at>COALESCE(last_completed_at,-1)
     AND EXISTS(SELECT 1 FROM turn_cards c WHERE c.project_id=learning_sessions.project_id AND c.session_id=learning_sessions.session_id AND c.state='carded' AND c.carded_at>COALESCE(learning_sessions.last_completed_at,-1))) THEN max_seq ELSE learned_seq END,
     last_completed_reason=CASE WHEN (aged_out_at IS NULL AND init_state='ready' AND pending_cards=0 AND due_cards=0 AND last_carded_at IS NOT NULL AND last_carded_at>COALESCE(last_completed_at,-1)

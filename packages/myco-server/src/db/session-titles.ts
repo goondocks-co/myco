@@ -1,7 +1,8 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { titleBehindSql, titleTurnRevisionSql, titleAttemptedSql } from './sessions/title-coverage.js';
 import { titleMaterialSnapshot, type TitleSnapshot } from './documents/titling-material.js';
-import { TITLE_WORK_RECHECK_MS, runningTitleDueSql } from './sessions/title-work.js';
+import { runningTitleDueSql } from './sessions/title-work.js';
+import { TITLE_WORK_RECHECK_MS, titleFaultWaitSql } from './sessions/title-faults.js';
 import { commit, readSet, read, write, type Bound } from './index.js';
 import { attributedUpdate } from './runs/attribution.js';
 import type { RelationalStore } from '../core/adapters.js';
@@ -10,8 +11,6 @@ import { titleRunInFlightSql, notTombstonedSql } from './session-read-model.js';
 import { type RunWrite } from './runs/evidence.js';
 import { titleMaterialReadySql, titleWritableSql, titlingClaimAvailableSql } from './sessions/material.js';
 import { SQL_NOW_MS } from '../core/run-deadline.js';
-import { contextValue } from './run-context.js';
-import { PROVIDER_FAULTS } from '../core/completion/provider.js';
 
 const stamp = read<[string, string], { titled_at: number | null }>({ name: 'sessionTitle.stamp', sql: 'SELECT titled_at FROM sessions WHERE project_id = ? AND session_id = ?' });
 const claimAutomatic = write<[number, string, string, number | null, number, number | null], { session_id: string }>({ name: 'sessionTitle.claimAutomatic', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at IS ? AND (ended_at IS NOT NULL OR last_received_at <= ? OR ${runningTitleDueSql('sessions', '?1').claim}) AND ${titlingClaimAvailableSql('sessions')} AND ${titleMaterialReadySql('sessions')} RETURNING session_id` });
@@ -113,17 +112,12 @@ export async function writeTitle(db: RelationalStore, projectId: string, session
 
 
 type Release = 'uncalled' | 'faulted';
-const FAULT_CODES = PROVIDER_FAULTS.map(code => `'completion_${code}'`).join(',');
-/** How far back a session's provider faults lengthen its next wait. */
-const FAULT_MEMORY_MS = 86_400_000;
 /** The run still open: before any provider call for an uncalled release, at any point for a faulted one. */
 const held = (kind: Release, project: string, run: string) => `EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=${project} AND r.id=${run}
   AND r.provider='direct' AND r.status='${runStatus.key.running}'${kind === 'faulted' ? '' : ` AND NOT EXISTS(SELECT 1 FROM agent_run_events e
     WHERE e.project_id=r.project_id AND e.run_id=r.id AND e.event_type='direct_call')`})`;
-/** An uncalled attempt looks again after one recheck; a faulted one waits twice as long for each fault the session met in the last day, up to 256 rechecks. */
-const wait = (kind: Release, project: string, session: string, now: string) => kind === 'uncalled' ? `${now}+${TITLE_WORK_RECHECK_MS}`
-  : `${now}+${TITLE_WORK_RECHECK_MS}*(1<<MIN(8,(SELECT COUNT(*) FROM agent_runs WHERE project_id=${project} AND ${contextValue('session_id')}=${session}
-      AND provider='direct' AND status='${runStatus.key.failed}' AND error_code IN (${FAULT_CODES}) AND started_at>${now}-${FAULT_MEMORY_MS})))`;
+/** An uncalled attempt looks again after one recheck; a faulted one waits longer with each fault. */
+const wait = (kind: Release, project: string, session: string, now: string) => `${now}+${kind === 'uncalled' ? TITLE_WORK_RECHECK_MS : titleFaultWaitSql(project, session, now)}`;
 const releases = (kind: Release) => ({
   uncount: write<[project: string, session: string, stamp: number, run: string], never>({ name: `sessionTitle.uncount.${kind}`, sql: `
     UPDATE sessions SET titling_attempts=MAX(0,titling_attempts-1) WHERE project_id=?1 AND session_id=?2 AND titled_at=?3
