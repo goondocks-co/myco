@@ -163,7 +163,7 @@ const JOBS = [
     name: 'titling-backfill',
     affects: 'titles',
     runsThrough: 'idle',
-    converges: 'every ended or quiet, untitled session with fully parsed material is claimed, fresh work before older backlog and newest first, until it carries a title or workers have taken the attempt bound on it, and a title behind its recorded last turn is refreshed after the session goes quiet or ends, inside the Deployment\'s daily titling ceiling and pace; a session its own capture owes a title always, a wholly imported one only while the backfill is on',
+    converges: 'every untitled session that has finished a turn, ended or gone quiet, with fully parsed material is claimed, fresh work before older backlog and newest first, until it carries a title or workers have taken the attempt bound on it, and a title behind its recorded last turn is refreshed after the session goes quiet or ends, or every few hours while it runs, inside the Deployment\'s daily titling ceiling and pace; a session its own capture owes a title always, a wholly imported one only while the backfill is on',
   },
   { name: 'storage-content-cleanup', affects: 'cleanup', runsThrough: 'idle', converges: 'selected duplicate event bodies and large tool inputs are durably archived before a bounded atomic clear, and behind-cursor writes remain queued' },
   // #1151 — worker mode

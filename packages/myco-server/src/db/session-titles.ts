@@ -1,7 +1,7 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { titleBehindSql, titleTurnRevisionSql, titleAttemptedSql } from './sessions/title-coverage.js';
 import { titleMaterialSnapshot, type TitleSnapshot } from './documents/titling-material.js';
-import { TITLE_WORK_RECHECK_MS } from './sessions/title-work.js';
+import { TITLE_WORK_RECHECK_MS, runningTitleDueSql } from './sessions/title-work.js';
 import { commit, readSet, read, write, type Bound } from './index.js';
 import { attributedUpdate } from './runs/attribution.js';
 import type { RelationalStore } from '../core/adapters.js';
@@ -14,8 +14,8 @@ import { contextValue } from './run-context.js';
 import { PROVIDER_FAULTS } from '../core/completion/provider.js';
 
 const stamp = read<[string, string], { titled_at: number | null }>({ name: 'sessionTitle.stamp', sql: 'SELECT titled_at FROM sessions WHERE project_id = ? AND session_id = ?' });
-const claimAutomatic = write<[number, string, string, number | null, number, number | null], { session_id: string }>({ name: 'sessionTitle.claimAutomatic', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at IS ? AND (ended_at IS NOT NULL OR last_received_at <= ?) AND ${titlingClaimAvailableSql('sessions')} AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
-const claimRefresh = write<[now: number, project: string, session: string, previous: number, retryBefore: number, idleBefore: number], { session_id: string }>({ name: 'sessionTitle.claimRefresh', sql: `UPDATE sessions SET titled_at = ?1, title_attempt_turn_key=(SELECT open_turn_key FROM session_documents WHERE project_id=?2 AND session_id=?3), title_attempt_turn_revision=(SELECT ${titleTurnRevisionSql('d')} FROM session_documents d WHERE project_id=?2 AND session_id=?3), title_material_at = COALESCE(title_material_at, titled_at) WHERE project_id = ?2 AND session_id = ?3 AND titled_at = ?4 AND (titled_at <= ?5 OR NOT EXISTS(SELECT 1 FROM session_documents d WHERE project_id=?2 AND session_id=?3 AND ${titleAttemptedSql('sessions', 'd')})) AND title IS NOT NULL AND (ended_at IS NOT NULL OR last_received_at<=?6)
+const claimAutomatic = write<[number, string, string, number | null, number, number | null], { session_id: string }>({ name: 'sessionTitle.claimAutomatic', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at IS ? AND (ended_at IS NOT NULL OR last_received_at <= ? OR ${runningTitleDueSql('sessions', '?1').claim}) AND ${titlingClaimAvailableSql('sessions')} AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
+const claimRefresh = write<[now: number, project: string, session: string, previous: number, retryBefore: number, idleBefore: number], { session_id: string }>({ name: 'sessionTitle.claimRefresh', sql: `UPDATE sessions SET titled_at = ?1, title_attempt_turn_key=(SELECT open_turn_key FROM session_documents WHERE project_id=?2 AND session_id=?3), title_attempt_turn_revision=(SELECT ${titleTurnRevisionSql('d')} FROM session_documents d WHERE project_id=?2 AND session_id=?3), title_material_at = COALESCE(title_material_at, titled_at) WHERE project_id = ?2 AND session_id = ?3 AND titled_at = ?4 AND (titled_at <= ?5 OR NOT EXISTS(SELECT 1 FROM session_documents d WHERE project_id=?2 AND session_id=?3 AND ${titleAttemptedSql('sessions', 'd')})) AND title IS NOT NULL AND (ended_at IS NOT NULL OR last_received_at<=?6 OR ${runningTitleDueSql('sessions', '?1').refresh})
       AND EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=sessions.project_id AND d.session_id=sessions.session_id AND ${titleBehindSql('sessions', 'd')})
       AND NOT ${titleRunInFlightSql('sessions')} AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
 const claimOwner = write<[number, string, string, number], { session_id: string }>({ name: 'sessionTitle.claimOwner', sql: `UPDATE sessions SET titled_at = ?, title_material_at = CASE WHEN title IS NULL THEN title_material_at ELSE COALESCE(title_material_at, titled_at) END WHERE project_id = ? AND session_id = ? AND (titled_at IS NULL OR titled_at < ?) AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
@@ -64,8 +64,8 @@ const titlingStamp = (db: RelationalStore, projectId: string, sessionId: string)
   readSet(db, stamp.bind(projectId, sessionId)).then(([rows]) => rows[0] ?? null);
 
 /**
- * Claims the first automatic attempt on a session that has ended or, given `idleBefore`, gone quiet (its last receipt at or before
- * that instant), or, given `retryBefore`, a retry of one that ended untitled with its stamp before that instant; null admits a
+ * Claims the first automatic attempt on a session that has ended, or may be titled at work (`runningTitleDueSql`) or, given `idleBefore`, gone quiet (its last
+ * receipt at or before that instant), or, given `retryBefore`, a retry of one that ended untitled with its stamp before that instant; null admits a
  * first attempt only. Answers the stamp it replaced, so an attempt that never launches can put exactly that back.
  */
 export async function claimTitling(db: RelationalStore, projectId: string, sessionId: string, nowMs: number, retryBefore: number | null, idleBefore: number | null = null): Promise<{ claimed: boolean; previous: number | null }> {
@@ -76,7 +76,7 @@ export async function claimTitling(db: RelationalStore, projectId: string, sessi
   return { claimed: result.results.length === 1, previous };
 }
 
-/** Claims a quiet or ended session whose last published turn is beyond its standing title, retaining retry ownership by turn. */
+/** Claims a session whose last published turn is beyond its standing title, once it is quiet or ended or that title is old enough, retaining retry ownership by turn. */
 export async function claimRefreshTitling(db: RelationalStore, target: { projectId: string; sessionId: string; nowMs: number; retryBefore: number; idleBefore: number }): Promise<{ claimed: boolean; previous: number | null }> {
   const { projectId, sessionId, nowMs, retryBefore, idleBefore } = target;
   const row = await titlingStamp(db, projectId, sessionId);
