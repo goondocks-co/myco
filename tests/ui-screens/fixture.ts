@@ -368,6 +368,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
       ...(seed.continues === undefined ? {} : { parentSessionId: sessionIds[seed.continues.session]!, parentReason: seed.continues.reason }),
     };
     await post(seed.machine, seed.project, sessionId, 'session.start', { agent: seed.agent, branch: 'main', startedAt, ...(seed.commits === undefined ? {} : { headSha: seed.commits.start }), ...lineage }, startedAt);
+    seedTitle(ctx.databasePath, sessionId, seed, now);
     const span = seed.minutes === null ? seed.startedAgo - 1 : seed.minutes;
     let promptId = '';
     for (const [i, text] of seed.prompts.entries()) {
@@ -555,7 +556,6 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   settleReceiptTimes(ctx.databasePath, liveSessionId, now);
   settleWaitingRepositories(ctx.databasePath, now);
   seedRunners(ctx.databasePath, now);
-  seedTitles(ctx.databasePath, sessionIds, now);
   seedTurnCards(ctx.databasePath, turns);
   settleSporeTimes(ctx.databasePath, sporeIds, now);
   const curationHeaders=memberHeaders(SESSIONS[6]!.machine,'myco');
@@ -665,20 +665,18 @@ function settleReceiptTimes(databasePath: string, liveSessionId: string, now: nu
 }
 
 /**
- * Each ended session's title and summary, as Myco's titling writes them once a
- * session ends. A capture's own end carries none the server stores, so they are
- * set here; the live session stays untitled.
+ * A session's title and summary, as Myco's titling writes them: for the live session ten minutes in, for any other at
+ * its end. A capture's own end carries none the server stores. It is set before the session's first turn, since the
+ * server queues a title for a session still owed one once a turn has ended.
  */
-function seedTitles(databasePath: string, sessionIds: string[], now: number): void {
+function seedTitle(databasePath: string, sessionId: string, seed: (typeof SESSIONS)[number], now: number): void {
+  // A title's age is judged by the server's clock for a session at work, as whether it is live is.
+  const at = seed.minutes === null ? Math.max(now, Date.now()) - (seed.startedAgo - 12) * MINUTE : now - (seed.startedAgo - seed.minutes - 2) * MINUTE;
   const sqlite = new Database(databasePath);
   sqlite.exec('PRAGMA busy_timeout = 5000');
   try {
-    for (const [index, seed] of SESSIONS.entries()) {
-      if (seed.minutes === null) continue;
-      const titledAt = now - (seed.startedAgo - seed.minutes - 2) * MINUTE;
-      sqlite.query('UPDATE sessions SET title = ?, summary = ?, titled_at = ? WHERE project_id = ? AND session_id = ?')
-        .run(seed.title, seed.summary, titledAt, idOf(seed.project), sessionIds[index]!);
-    }
+    sqlite.query('UPDATE sessions SET title = ?, summary = ?, titled_at = ? WHERE project_id = ? AND session_id = ?')
+      .run(seed.title, seed.summary, at, idOf(seed.project), sessionId);
   } finally {
     sqlite.close();
   }

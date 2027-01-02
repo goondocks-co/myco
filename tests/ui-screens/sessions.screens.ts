@@ -34,8 +34,8 @@ const ROLES = [
 const OUTCOME_TITLE = 'Flaky test port collision fixed';
 /** A session with a plan: the one the filter-bar plan came out of. */
 const PLAN_SESSION_TITLE = 'Search box height made uniform on list pages';
-/** The live session is untitled; it is headed by the first thing the person typed. */
-const LIVE_HEADING = 'Run the canopy parity scenarios on both targets';
+/** The live session, headed by the title it was given while it runs. */
+const LIVE_HEADING = 'Canopy parity verified across both targets';
 const TURN_READ_DELAY_MS = 250;
 
 /** The fixture's first project: the one Myco's runs and the live session belong to. */
