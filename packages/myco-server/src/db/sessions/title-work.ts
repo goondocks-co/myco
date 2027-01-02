@@ -7,7 +7,7 @@ import { commitNamed, first, read, readSet, rows, write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { notTombstonedSql, titleRunInFlightSql, titleRunSql } from '../session-read-model.js';
 import { capturePendingSql, captureStoppedSql, captureUnsupportedSql } from './capture-progress.js';
-import { sessionMaterialReadySql } from './material.js';
+import { titleMaterialReadySql } from './material.js';
 import { projectAcceptsWorkSql } from '../settings/admission.js';
 import { LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { TITLING_TASK } from '../../core/task-catalogue.js';
@@ -66,7 +66,7 @@ const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN
     WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} AND NOT (${runningTitleDueSql('s', now).claim}) THEN 'quiet'
     WHEN ${REQUEST_PENDING} AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN NOT ${MATERIAL_HELD} THEN 'material'
-    WHEN NOT ${sessionMaterialReadySql('s')} THEN 'pending'
+    WHEN NOT ${titleMaterialReadySql('s')} THEN 'pending'
     WHEN s.titled_at IS NOT NULL AND s.titled_at>=${now}-${OWNER_TITLING_WINDOW_MS} THEN 'retry'
     WHEN s.titled_at IS NOT NULL AND ${titleRunInFlightSql('s')} THEN 'inflight'
     ELSE 'ready' END
@@ -74,7 +74,7 @@ const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN
     WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} AND NOT (${runningTitleDueSql('s', now).refresh}) THEN 'quiet'
     WHEN s.ended_at IS NOT NULL AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN ${titleAttemptedSql('s', 'd')} AND s.titled_at>=${now}-${TITLING_REFRESH_RETRY_MS} THEN 'retry'
-    WHEN NOT ${sessionMaterialReadySql('s')} THEN 'pending'
+    WHEN NOT ${titleMaterialReadySql('s')} THEN 'pending'
     WHEN ${titleRunInFlightSql('s')} THEN 'inflight'
     ELSE 'ready' END END`;
 

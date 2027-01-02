@@ -261,14 +261,15 @@ describe('sessions that never end', () => {
     open(r, 'just-answered', { quietFor: 0 });
     r.sqlite.run(`UPDATE sessions SET first_received_at = ? WHERE session_id = 'just-answered'`, [NOW - 60_000]);
     turnEnded('just-answered', 1000);
-    // A reply still being written holds a title back only once its turn has ended.
+    // A reply still being written, and bytes not published yet, hold a title back only once the turn has ended.
     for (const id of ['mid-reply', 'reply-cut']) {
       open(r, id, { quietFor: 0 });
       r.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size, parsed_offset, first_received_at, last_received_at, token_id, agent)
                     VALUES ('proj_1', ?, ?, 'm1', 100, 100, ?, ?, 'tok_1', 'codex')`, [`tx_${id}`, id, NOW, NOW]);
     }
     r.published();
-    r.sqlite.run(`UPDATE transcript_publication SET reply_unfinished = 1`);
+    r.sqlite.run(`UPDATE transcript_publication SET reply_unfinished = 1, published_offset = 40`);
+    r.sqlite.run(`UPDATE sessions SET working_since = ? WHERE session_id = 'mid-reply'`, [NOW - HOUR]);
     turnEnded('reply-cut', 60_000);
     for (const [id, age] of [['titled-long-ago', 5 * HOUR], ['titled-lately', HOUR]] as const) {
       open(r, id, { quietFor: 0, title: 'Standing', titledAt: NOW - age });

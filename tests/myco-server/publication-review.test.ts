@@ -11,7 +11,7 @@ import { inspectPublicationCycles } from '@myco-server-worker/db/documents/depen
 import { rereadTranscripts } from './helpers/reread.js';
 
 import { readPage } from '@myco-server-worker/content/document-reader.js';
-import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/material.js';
+import { assertTitleMaterialReady } from '@myco-server-worker/db/sessions/material.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
@@ -64,7 +64,7 @@ for (const tie of [false, true]) test(`a queued child preceding its parent publi
       .toEqual({ prompts: 3, replies: 1, tool_calls: 1, first_prompt: 'retained prompt', open_turn_key: uuid(21), due_at: null });
     expect((await readPage(env, 'project', 'session', uuid(20), 0))!.map(record => record.id).sort(), target)
       .toEqual([20, 22, 30, 40].map(uuid).sort());
-    await assertSessionMaterialReady(db, 'project', 'session');
+    await assertTitleMaterialReady(db, 'project', 'session');
   });
 });
 
@@ -82,7 +82,7 @@ for (const childFails of [false, true]) test(`a queued child and its ancestor re
       .toEqual({ prompts: 3, replies: 1, first_prompt: 'retained prompt', open_turn_key: uuid(21), due_at: null });
     expect((await readPage(env, 'project', 'session', uuid(20), 0))!.map(record => record.id).sort(), target)
       .toEqual([20, 22, 30, 40].map(uuid).sort());
-    await assertSessionMaterialReady(db, 'project', 'session');
+    await assertTitleMaterialReady(db, 'project', 'session');
   });
 });
 
@@ -103,7 +103,7 @@ for (const size of [1, 2]) test(`queued self-parent and multi-prompt cycles publ
       .toEqual({ prompts: size + 1, replies: 1, first_prompt: 'later turn', open_turn_key: uuid(43), due_at: null });
     expect((await readPage(env, 'project', 'cycle', '', 0))!.map(record => record.id).sort(), target)
       .toEqual([...Array.from({ length: size }, (_, i) => uuid(41 + i)), uuid(44)].sort());
-    await assertSessionMaterialReady(db, 'project', 'cycle');
+    await assertTitleMaterialReady(db, 'project', 'cycle');
   });
 });
 

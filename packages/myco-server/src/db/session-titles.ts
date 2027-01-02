@@ -8,17 +8,17 @@ import type { RelationalStore } from '../core/adapters.js';
 import { commitAttributedWrite } from './runs/attribution.js';
 import { titleRunInFlightSql, notTombstonedSql } from './session-read-model.js';
 import { type RunWrite } from './runs/evidence.js';
-import { sessionMaterialReadySql, titlingClaimAvailableSql, transcriptsPublishedSql } from './sessions/material.js';
+import { titleMaterialReadySql, titleWritableSql, titlingClaimAvailableSql } from './sessions/material.js';
 import { SQL_NOW_MS } from '../core/run-deadline.js';
 import { contextValue } from './run-context.js';
 import { PROVIDER_FAULTS } from '../core/completion/provider.js';
 
 const stamp = read<[string, string], { titled_at: number | null }>({ name: 'sessionTitle.stamp', sql: 'SELECT titled_at FROM sessions WHERE project_id = ? AND session_id = ?' });
-const claimAutomatic = write<[number, string, string, number | null, number, number | null], { session_id: string }>({ name: 'sessionTitle.claimAutomatic', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at IS ? AND (ended_at IS NOT NULL OR last_received_at <= ? OR ${runningTitleDueSql('sessions', '?1').claim}) AND ${titlingClaimAvailableSql('sessions')} AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
+const claimAutomatic = write<[number, string, string, number | null, number, number | null], { session_id: string }>({ name: 'sessionTitle.claimAutomatic', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at IS ? AND (ended_at IS NOT NULL OR last_received_at <= ? OR ${runningTitleDueSql('sessions', '?1').claim}) AND ${titlingClaimAvailableSql('sessions')} AND ${titleMaterialReadySql('sessions')} RETURNING session_id` });
 const claimRefresh = write<[now: number, project: string, session: string, previous: number, retryBefore: number, idleBefore: number], { session_id: string }>({ name: 'sessionTitle.claimRefresh', sql: `UPDATE sessions SET titled_at = ?1, title_attempt_turn_key=(SELECT open_turn_key FROM session_documents WHERE project_id=?2 AND session_id=?3), title_attempt_turn_revision=(SELECT ${titleTurnRevisionSql('d')} FROM session_documents d WHERE project_id=?2 AND session_id=?3), title_material_at = COALESCE(title_material_at, titled_at) WHERE project_id = ?2 AND session_id = ?3 AND titled_at = ?4 AND (titled_at <= ?5 OR NOT EXISTS(SELECT 1 FROM session_documents d WHERE project_id=?2 AND session_id=?3 AND ${titleAttemptedSql('sessions', 'd')})) AND title IS NOT NULL AND (ended_at IS NOT NULL OR last_received_at<=?6 OR ${runningTitleDueSql('sessions', '?1').refresh})
       AND EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=sessions.project_id AND d.session_id=sessions.session_id AND ${titleBehindSql('sessions', 'd')})
-      AND NOT ${titleRunInFlightSql('sessions')} AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
-const claimOwner = write<[number, string, string, number], { session_id: string }>({ name: 'sessionTitle.claimOwner', sql: `UPDATE sessions SET titled_at = ?, title_material_at = CASE WHEN title IS NULL THEN title_material_at ELSE COALESCE(title_material_at, titled_at) END WHERE project_id = ? AND session_id = ? AND (titled_at IS NULL OR titled_at < ?) AND ${sessionMaterialReadySql('sessions')} RETURNING session_id` });
+      AND NOT ${titleRunInFlightSql('sessions')} AND ${titleMaterialReadySql('sessions')} RETURNING session_id` });
+const claimOwner = write<[number, string, string, number], { session_id: string }>({ name: 'sessionTitle.claimOwner', sql: `UPDATE sessions SET titled_at = ?, title_material_at = CASE WHEN title IS NULL THEN title_material_at ELSE COALESCE(title_material_at, titled_at) END WHERE project_id = ? AND session_id = ? AND (titled_at IS NULL OR titled_at < ?) AND ${titleMaterialReadySql('sessions')} RETURNING session_id` });
 const restore = write<[number | null, string, string, number], never>({ name: 'sessionTitle.restore', sql: `UPDATE sessions SET titled_at = ? WHERE project_id = ? AND session_id = ? AND titled_at = ?` });
 
 const storeTitle = attributedUpdate<[project: string, session: string, title: string, summary: string, mode: string, by: string | null,
@@ -26,7 +26,7 @@ const storeTitle = attributedUpdate<[project: string, session: string, title: st
   'sessionTitle.store', 'sessions',
   `title=?3,summary=?4,title_through_turn_key=?11,title_through_turn_revision=?12,titling_attempts=0,titled_by=CASE WHEN ?5='first' THEN titled_by ELSE ?6 END,title_material_at=COALESCE(?7,titled_at,${SQL_NOW_MS})`,
   `project_id=?1 AND session_id=?2 AND (?5='overwrite' OR title IS NULL) AND ${notTombstonedSql('sessions')}
-    AND ((?8 IS NULL AND ${transcriptsPublishedSql('sessions')} AND (?10 IS NULL OR EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.generation=?10))) OR (?8 IS NOT NULL AND titled_at=?9
+    AND ((?8 IS NULL AND ${titleWritableSql('sessions')} AND (?10 IS NULL OR EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2 AND d.state='live' AND d.generation=?10))) OR (?8 IS NOT NULL AND titled_at=?9
       AND EXISTS(SELECT 1 FROM session_documents d WHERE d.project_id=?1 AND d.session_id=?2 AND d.generation=?10 AND d.state='live')
       AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=?1 AND r.id=?8 AND r.provider='direct' AND r.status='${runStatus.key.running}')))`,
   'session_id', `project_id=?1 AND session_id=?2 AND title IS ?3 AND summary IS ?4 AND (?5='first' OR titled_by IS ?6)`);

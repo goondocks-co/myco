@@ -19,7 +19,7 @@ import { recordServedPrompts } from '../db/runs/served.js';
 import { getState, mutateState } from '../db/runs/state.js';
 import { heldTitleMaterial, rememberTitleMaterial } from '../db/runs/title-material.js';
 import { storeSessionTitle } from '../db/session-titles.js';
-import { assertSessionMaterialReady } from '../db/sessions/material.js';
+import { assertTitleMaterialReady } from '../db/sessions/material.js';
 import { listSupersededSporeIds, listSupersedingSporeIds } from '../db/spores/edges.js';
 import { getSpore } from '../db/spores/records.js';
 import { isRunCall, runAllowlist } from '../mcp/run-allowlist.js';
@@ -172,7 +172,7 @@ export const runTools = {
       /** Serves the material and keeps it as what this attempt's title must be written from. */
       async serve() {
         const counts = await sessionCounts(db, key, session.id);
-        await assertSessionMaterialReady(db, key.projectId, session.id);
+        await assertTitleMaterialReady(db, key.projectId, session.id);
         const material = await singleTurnMaterial(env, key.projectId, session.id);
         await rememberTitleMaterial(db, key.projectId, run.id, tokenId, material.snapshot);
         account.noteReads([session.id]);
@@ -186,14 +186,14 @@ export const runTools = {
       id: session.id, find: session.find,
       /** The material this attempt was served, or null where it has read none. Refuses while newer material waits to be published. */
       async served() {
-        await assertSessionMaterialReady(db, projectId, session.id);
+        await assertTitleMaterialReady(db, projectId, session.id);
         return heldTitleMaterial(db, projectId, run.id, tokenId);
       },
       async store(title: string, summary: string, snapshot: NonNullable<Awaited<ReturnType<typeof heldTitleMaterial>>>) {
         const written = await storeSessionTitle(db, { projectId, sessionId: session.id, title, summary, snapshot,
           mode: session.params.mode === 'claim' ? 'first' : 'overwrite', by: session.params.by ?? null,
           attribution: { runId: run.id, toolName: TITLE_WRITE_TOOL, op: 'title', recordedAt: now, detail: { session_id: session.id } } });
-        if (!written) await assertSessionMaterialReady(db, projectId, session.id);
+        if (!written) await assertTitleMaterialReady(db, projectId, session.id);
         return written;
       },
     } };
