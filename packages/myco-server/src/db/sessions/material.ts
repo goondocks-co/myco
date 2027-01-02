@@ -26,9 +26,13 @@ const transcriptsSql = (alias: string, caughtUp: boolean): string => `NOT EXISTS
 export const sessionMaterialReadySql = (alias: string): string => `(${transcriptsSql(alias, true)}
   AND NOT EXISTS (SELECT 1 FROM publish_queue q WHERE q.project_id = ${alias}.project_id AND q.session_id = ${alias}.session_id AND q.failure IS NULL))`;
 
-/** The session's turn is open. There is always more on its way then, so a title is written from what is published. */
+/**
+ * The session's turn is open: one was started, or none has ended yet, since a first turn's start can arrive before its
+ * session does. There is always more on its way then, so a title is written from what is published.
+ */
 const turnOpenSql = (alias: string): string => `(${transcriptsSql(alias, false)} AND EXISTS (SELECT 1 FROM sessions w
-    WHERE w.project_id = ${alias}.project_id AND w.session_id = ${alias}.session_id AND w.working_since > COALESCE(w.ended_at, 0)))`;
+    WHERE w.project_id = ${alias}.project_id AND w.session_id = ${alias}.session_id
+      AND (w.working_since > COALESCE(w.ended_at, 0) OR (w.ended_at IS NULL AND w.last_turn_end_at IS NULL))))`;
 
 /** What a title needs to be queued, claimed and read: a publisher that has caught up with the session, or an open turn. */
 export const titleMaterialReadySql = (alias: string): string => `(${turnOpenSql(alias)} OR ${sessionMaterialReadySql(alias)})`;
