@@ -7,7 +7,7 @@ import { publishDocuments } from './helpers/capture.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { ingestEvent, uploadBlob } from './helpers/capture.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
-import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/material.js';
+import { assertTitleMaterialReady } from '@myco-server-worker/db/sessions/material.js';
 import { readDocumentStatus } from '@myco-server-worker/db/documents/status.js';
 import { documentBody, STALE_LOCATOR } from '@myco-server-worker/content/session-pages.js';
 import { documentPromptTools } from '@myco-server-worker/content/session-turns.js';
@@ -169,7 +169,7 @@ test('retained invalid text is held per event while transient reads retry and la
     expect(await db.prepare(`SELECT replies,tool_calls,plans,due_at FROM session_documents WHERE session_id='session'`).first(), target)
       .toEqual({ replies: 1, tool_calls: 1, plans: 1, due_at: null });
     expect(await blobs.get(blobObjectKey('project', key, registered.generation)), target).not.toBeNull();
-    await assertSessionMaterialReady(db, 'project', 'session');
+    await assertTitleMaterialReady(db, 'project', 'session');
     expect(await readDocumentStatus(db), target).toHaveProperty('queued', 0);
   });
 });

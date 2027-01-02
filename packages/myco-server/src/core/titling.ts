@@ -44,7 +44,7 @@ import {
 } from './harness.js';
 import { type ActorCeiling } from './runs.js';
 import { TITLING_TASK } from './task-catalogue.js';
-import { assertSessionMaterialReady, SessionMaterialPendingError } from '../db/sessions/material.js';
+import { assertTitleMaterialReady, SessionMaterialPendingError } from '../db/sessions/material.js';
 
 import { SUMMARY_MAX_CHARS, TITLE_MAX_CHARS, type TitlingMode, type TitlingParams } from './titling-params.js';
 /**
@@ -123,7 +123,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
   const failed = (outcome: TitlingOutcome): TitlingResult => { emit({ kind: 'session_title_failed', projectId, sessionId, outcome, mode }); return { outcome }; };
   try {
     if (!(await projectWorkEnabled(env.db, projectId))) return skipped('error');
-    await assertSessionMaterialReady(env.db, projectId, sessionId);
+    await assertTitleMaterialReady(env.db, projectId, sessionId);
     const answer = await env.completionProvider?.() ?? null;
     // A held choice is decided before any call is reserved or any title claimed: nothing leaves, and no runner takes it.
     if (isHeld(answer)) {
@@ -143,7 +143,7 @@ export async function titleSession(env: ServerEnv, target: TitlingTarget, opts: 
         ? await claimRefreshTitling(env.db, { projectId, sessionId, nowMs: now, retryBefore: now - TITLING_REFRESH_RETRY_MS, idleBefore: opts.idleBefore ?? await sessionQuietBefore(env, now) })
         : await claimTitling(env.db, projectId, sessionId, now, opts.retry === true ? now - OWNER_TITLING_WINDOW_MS : null, opts.idleBefore ?? null);
     if (!claim.claimed) {
-      await assertSessionMaterialReady(env.db, projectId, sessionId);
+      await assertTitleMaterialReady(env.db, projectId, sessionId);
       return skipped('already');
     }
     const previous = claim.previous;
