@@ -257,13 +257,26 @@ describe('sessions that never end', () => {
     open(r, 'pane-removed', { quietFor: 3 * HOUR });
     open(r, 'just-working', { quietFor: HOUR });
     r.sqlite.run(`UPDATE sessions SET first_received_at = ? WHERE session_id = 'just-working'`, [NOW - 60_000]);
+    const turnEnded = (id: string, ago: number) => r.sqlite.run(`UPDATE sessions SET last_turn_end_at = ? WHERE session_id = ?`, [NOW - ago, id]);
+    open(r, 'just-answered', { quietFor: 0 });
+    r.sqlite.run(`UPDATE sessions SET first_received_at = ? WHERE session_id = 'just-answered'`, [NOW - 60_000]);
+    turnEnded('just-answered', 1000);
+    // A reply still being written holds a title back only once its turn has ended.
+    for (const id of ['mid-reply', 'reply-cut']) {
+      open(r, id, { quietFor: 0 });
+      r.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size, parsed_offset, first_received_at, last_received_at, token_id, agent)
+                    VALUES ('proj_1', ?, ?, 'm1', 100, 100, ?, ?, 'tok_1', 'codex')`, [`tx_${id}`, id, NOW, NOW]);
+    }
+    r.published();
+    r.sqlite.run(`UPDATE transcript_publication SET reply_unfinished = 1`);
+    turnEnded('reply-cut', 60_000);
     for (const [id, age] of [['titled-long-ago', 5 * HOUR], ['titled-lately', HOUR]] as const) {
       open(r, id, { quietFor: 0, title: 'Standing', titledAt: NOW - age });
       r.sqlite.run(`UPDATE session_documents SET title_tracking = 1, open_turn_key = 'turn_2' WHERE session_id = ?`, [id]);
     }
-    expect(await backfillTitles(r.env, NOW, 'idle')).toBe(3);
+    expect(await backfillTitles(r.env, NOW, 'idle')).toBe(4);
     expect(r.runs().map((run) => [run.sessionId, run.mode, run.actor]).sort()).toEqual([
-      ['at-work', 'claim', TITLING_BACKFILL_ACTOR], ['pane-removed', 'claim', TITLING_BACKFILL_ACTOR], ['titled-long-ago', 'refresh', TITLING_BACKFILL_ACTOR]]);
+      ['at-work', 'claim', TITLING_BACKFILL_ACTOR], ['mid-reply', 'claim', TITLING_BACKFILL_ACTOR], ['pane-removed', 'claim', TITLING_BACKFILL_ACTOR], ['titled-long-ago', 'refresh', TITLING_BACKFILL_ACTOR]]);
     expect(r.titledAt('pane-removed')).toBe(NOW);
     expect(endedAt(r, 'pane-removed')).toBeNull();
     expect(r.titledAt('just-working')).toBeNull();

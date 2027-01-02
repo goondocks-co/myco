@@ -40,11 +40,11 @@ type ModeName = 'claim' | 'refresh';
 
 /**
  * Whether a session still at work may be titled now, however little it pauses: a first title once its first turn has ended
- * or run for a while, and a standing title that has fallen behind once it is this old. Any other waits until the session
- * ends or goes quiet.
+ * and its last words have had time to arrive, or once it has run for a while, and a standing title that has fallen behind
+ * once it is this old. Any other waits until the session ends or goes quiet.
  */
 export const runningTitleDueSql = (alias: string, now: string) => ({
-  claim: `(${alias}.last_turn_end_at IS NOT NULL OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS})`,
+  claim: `(${alias}.last_turn_end_at<=${now}-${SESSION_END_SETTLE_MS} OR ${alias}.first_received_at<=${now}-${TITLING_FIRST_TURN_MS})`,
   refresh: `${alias}.titled_at<=${now}-${TITLING_REFRESH_RETRY_MS}`,
 }) satisfies Record<ModeName, string>;
 

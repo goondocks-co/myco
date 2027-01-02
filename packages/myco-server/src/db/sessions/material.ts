@@ -12,14 +12,20 @@ import { titleRunInFlightSql } from '../session-read-model.js';
 export const titlingClaimAvailableSql = (alias: string): string => `(${alias}.titling_attempts < ${TITLING_MAX_ATTEMPTS} AND (${alias}.titled_at IS NULL OR (
   ${alias}.title IS NULL AND ${alias}.titled_at < ? AND NOT ${titleRunInFlightSql(alias)})))`;
 
+/** The session's turn is open, so a reply it has not finished is no reason to wait: the next one follows at once, for as long as it works. */
+const turnOpenSql = (alias: string): string => `EXISTS (SELECT 1 FROM sessions w WHERE w.project_id = ${alias}.project_id AND w.session_id = ${alias}.session_id
+        AND (w.working_since > COALESCE(w.ended_at, 0) OR (w.ended_at IS NULL AND w.last_turn_end_at IS NULL)))`;
+
 /**
- * Every known transcript of the session is published to its size in the live document without a stopped publication.
+ * Every known transcript of the session is published to its size in the live document without a stopped publication, and
+ * the last reply of a turn that has ended is whole.
  * A title write requires this alone, so member events arriving while a run titles the session never refuse its write.
  */
 export const transcriptsPublishedSql = (alias: string): string => `NOT EXISTS (SELECT 1 FROM transcripts t
     WHERE t.project_id = ${alias}.project_id AND t.session_id = ${alias}.session_id AND NOT EXISTS (SELECT 1 FROM session_documents d
       JOIN transcript_publication p ON p.project_id = d.project_id AND p.generation = d.generation AND p.transcript_id = t.transcript_id
-      WHERE d.project_id = t.project_id AND d.session_id = t.session_id AND d.state = 'live' AND p.published_offset >= t.size AND p.reply_unfinished = 0 AND p.state <> 'failed'))`;
+      WHERE d.project_id = t.project_id AND d.session_id = t.session_id AND d.state = 'live' AND p.published_offset >= t.size AND p.state <> 'failed'
+        AND (p.reply_unfinished = 0 OR ${turnOpenSql('t')})))`;
 
 /**
  * The publisher has caught up with the session: its transcripts are published, and no member event of the session waits
